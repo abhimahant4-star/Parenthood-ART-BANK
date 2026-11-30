@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { RecordActions, useIsSuperAdmin, useRecordModals } from "@/components/RecordActions";
+import { BulkDonorImportModal } from "@/components/BulkDonorImport";
 import { Alert, Badge, BloodPill, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, selectChoices, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment, downloadFile } from "@/lib/api";
 import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, displayDob, localDate, normalizeBloodGroup, validUploadFile } from "@/lib/format";
@@ -22,7 +23,7 @@ const compactId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUp
 const screeningLabel = (test, value) => test.choices.find(choice => choice.value === value)?.label || "Not recorded";
 const screeningTone = value => (["NON_REACTIVE", "NORMAL"].includes(value) ? "badge-green" : ["REACTIVE", "ABNORMAL", "CARRIER"].includes(value) ? "badge-red" : "badge-gray");
 
-const EMPTY_DONOR = { manualDonorId: "", name: "", maritalStatus: "", aadhaar: "", dob: "", bloodGroup: "", status: "Active", height: "", complexion: "", eyeColour: "", hairColour: "", build: "" };
+const EMPTY_DONOR = { manualDonorId: "", maritalStatus: "", aadhaar: "", dob: "", bloodGroup: "", status: "Active", height: "", complexion: "", eyeColour: "", hairColour: "", build: "" };
 
 function NewDonorModal({ onClose, onSaved }) {
   const [form, setForm] = useState(EMPTY_DONOR);
@@ -42,12 +43,11 @@ function NewDonorModal({ onClose, onSaved }) {
 
     setBusyLabel("Checking…");
     try {
-      const params = new URLSearchParams({ name: form.name.trim(), dob: form.dob, bloodGroup: form.bloodGroup.trim() });
-      const duplicates = (await apiRequest(`/donors/possible-duplicates?${params}`)).data || {};
+      const duplicates = (await apiRequest("/donors/possible-duplicates", { method: "POST", body: { aadhaar: form.aadhaar } })).data || {};
       if (duplicates.matches) {
-        const examples = (duplicates.donors || []).map(donor => `${donor.uhid || donor.donorId} (${donor.name})`).join(", ");
+        const examples = (duplicates.donors || []).map(donor => [donor.manualDonorId, donor.uhid || donor.donorId].filter(Boolean).join(" / ")).join(", ");
         const extra = duplicates.truncated ? " More matches exist." : "";
-        if (!window.confirm(`${duplicates.matches} possible donor match(es) found: ${examples}.${extra} Review existing records before deciding whether to continue.`)) {
+        if (!window.confirm(`${duplicates.matches} donor(s) already registered with this Aadhaar number:${examples}.${extra} Review existing records before deciding whether to continue.`)) {
           setBusyLabel("");
           return;
         }
@@ -61,7 +61,7 @@ function NewDonorModal({ onClose, onSaved }) {
     setBusyLabel("Saving donor…");
     try {
       created = await apiRequest("/donors", { method: "POST", body: {
-        name: form.name.trim(), manualDonorId: form.manualDonorId.trim(), maritalStatus: form.maritalStatus, aadhaar: form.aadhaar,
+        manualDonorId: form.manualDonorId.trim(), maritalStatus: form.maritalStatus, aadhaar: form.aadhaar,
         dob: form.dob, bloodGroup: form.bloodGroup.trim(), status: form.status, height: form.height.trim(),
         complexion: form.complexion, eyeColour: form.eyeColour, hairColour: form.hairColour, build: form.build
       } });
@@ -109,7 +109,6 @@ function NewDonorModal({ onClose, onSaved }) {
         <div className="col-md-6 donor-uhid-field"><label className="form-label">UHID</label><input className="form-control donor-uhid-preview" value="Generated when saved" readOnly /></div>
         <Field {...fieldProps} label="Manual donor ID" name="manualDonorId" required placeholder="e.g. D-105" maxLength={50} />
         <div className="col-12 donor-form-section"><span className="donor-section-number">02</span><h6>Demographics</h6></div>
-        <Field {...fieldProps} label="Full legal name" name="name" required />
         <Field {...fieldProps} label="Marital status" name="maritalStatus" required choices={[{ value: "", label: "Select marital status" }, { value: "MARRIED", label: "Married" }, { value: "UNMARRIED", label: "Unmarried" }]} />
         <Field {...fieldProps} label="Aadhaar number" name="aadhaar" required placeholder="12 digits" pattern="[0-9]{12}" maxLength={12} inputMode="numeric" autoComplete="off" onValue={value => value.replace(/\D/g, "").slice(0, 12)} />
         <div className="col-md-6">
@@ -334,7 +333,36 @@ function AadhaarFileChip({ donor, onError }) {
       onError(`Could not open the Aadhaar file: ${error.message}`);
     }
   };
-  if (state === "none") return <span className="nl-mono-muted">No file uploaded</span>;
+  // Donors registered without a scan (or bulk imported) get their Aadhaar card uploaded here later.
+  const upload = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    onError("");
+    if (!validUploadFile(file)) return onError("Aadhaar scan must be a PDF, JPG or PNG under 10 MB.");
+    setState("uploading");
+    try {
+      const formData = new FormData();
+      formData.append("metadata", JSON.stringify({ hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donor.donorId, category: "DONOR_AADHAAR", label: `Aadhaar document for ${donor.uhid || donor.donorId}`, fileLabels: ["Aadhaar card"] }));
+      formData.append("files", file);
+      await apiRequest("/attachments", { method: "POST", formData });
+      setState("idle");
+    } catch (error) {
+      setState("none");
+      onError(`Could not upload the Aadhaar file: ${error.message}`);
+    }
+  };
+  if (state === "none" || state === "uploading") return (
+    <span className="d-inline-flex align-items-center gap-2">
+      <span className="nl-mono-muted">{state === "uploading" ? "Uploading…" : "No file"}</span>
+      {state === "none" && (
+        <label className="btn btn-sm btn-outline-primary mb-0" title="Upload Aadhaar card (PDF, JPG or PNG)">
+          <Icon name="upload" className="me-1" />Upload
+          <input type="file" className="d-none" accept="application/pdf,image/png,image/jpeg" onChange={upload} />
+        </label>
+      )}
+    </span>
+  );
   return (
     <button type="button" className="nl-file-chip" onClick={open} disabled={state === "loading"} title="Download Aadhaar scan">
       <Icon name="file-earmark-pdf-fill" />{state === "loading" ? "Opening…" : `aadhaar_${(donor.manualDonorId || donor.uhid || "").toLowerCase().replace(/[^a-z0-9]/g, "")}`}
@@ -388,7 +416,7 @@ function QuickUhidTrace({ onFound }) {
             <div className="d-flex flex-wrap gap-2">
               {choices.map(donor => (
                 <button key={donor.donorId} type="button" className="nl-choice" onClick={() => { setChoices([]); onFound(donor); }}>
-                  <span className="nl-uhid">{donor.uhid || donor.donorId}</span> {donor.manualDonorId || ""} · {donor.name}
+                  <span className="nl-uhid">{donor.uhid || donor.donorId}</span> {[donor.manualDonorId, donor.name].filter(Boolean).join(" · ")}
                 </button>
               ))}
             </div>
@@ -403,6 +431,7 @@ export default function DonorsPage() {
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState({ maritalStatus: "", bloodGroup: "", status: "" });
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [selected, setSelected] = useState(null);
   const [exportError, setExportError] = useState("");
   const query = { q: search.trim(), ...filters };
@@ -422,6 +451,7 @@ export default function DonorsPage() {
       <PageTitle title="ART Donor Registry & Traceability" count={list.pagination ? `${list.pagination.total} registered donors` : undefined} subtitle="Statutory 4-tier traceability chain: UHID → manual donor ID → collection batch → vial IDs. Visible to ART Bank roles only." action={
         <div className="d-flex flex-wrap gap-2">
           <button className="btn btn-outline-primary nl-btn-export" type="button" onClick={exportCsv}><Icon name="download" className="me-1" />Export CSV</button>
+          {superAdmin && <button className="btn btn-outline-primary" type="button" onClick={() => setImporting(true)}><Icon name="file-earmark-spreadsheet" className="me-1" />Bulk import</button>}
           <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus-lg" className="me-1" />Register donor</button>
         </div>
       } />
@@ -442,14 +472,14 @@ export default function DonorsPage() {
           <span className="small text-secondary ms-auto">{list.records.length} loaded · {list.pagination?.total ?? list.records.length} matches</span>
         </div>
         <div className="nl-table">
-          <DataTable headers={["UHID (5-digit)", "Donor ID (manual)", "Donor legal name", "Marital status", "Blood group", "Age / DOB", "Aadhaar PDF", "Batches & vials trace", "Status", "Action"]} empty={list.loading ? "Loading donors…" : "No donors found"}>
+          <DataTable headers={["UHID (5-digit)", "Donor ID (manual)", "Aadhaar", "Marital status", "Blood group", "Age / DOB", "Aadhaar PDF", "Batches & vials trace", "Status", "Action"]} empty={list.loading ? "Loading donors…" : "No donors found"}>
             {list.records.map(donor => (
               <tr key={donor.donorId}>
                 <td><span className="nl-uhid"><Icon name="fingerprint" />{donor.uhid || donor.donorId}</span></td>
                 <td><span className="nl-donor-id"><Icon name="lock-fill" />{donor.manualDonorId || donor.unitNumber || "—"}</span></td>
                 <td>
-                  <div className="fw-semibold">{donor.name}</div>
-                  <div className="nl-mono-muted">Aadhaar: {donor.aadhaarMasked || "—"}</div>
+                  <div className="fw-semibold nl-mono">{donor.aadhaarMasked || "—"}</div>
+                  {donor.name && <div className="nl-mono-muted">{donor.name}</div>}
                 </td>
                 <td>{donor.maritalStatus ? <span className={`nl-pill ${donor.maritalStatus === "MARRIED" ? "nl-pill-married" : "nl-pill-unmarried"}`}><Icon name={donor.maritalStatus === "MARRIED" ? "heart" : "person"} />{MARITAL_LABELS[donor.maritalStatus]}</span> : "—"}</td>
                 <td>{donor.bloodGroup ? <span className="nl-pill nl-pill-blood">{normalizeBloodGroup(donor.bloodGroup)}</span> : "—"}</td>
@@ -472,6 +502,7 @@ export default function DonorsPage() {
         </div>
         <LoadMore list={list} label="donors" />
       </div>
+      {importing && <BulkDonorImportModal onClose={() => setImporting(false)} onImported={list.reload} />}
       {creating && <NewDonorModal onClose={() => setCreating(false)} onSaved={() => { setCreating(false); list.reload(); }} />}
       {selected && <DonorDetailModal key={selected.donorId} donor={selected} onClose={() => setSelected(null)} onChanged={list.reload}
         onEdit={superAdmin ? donor => { setSelected(null); records.open("editDonor", donor); } : undefined}

@@ -32,7 +32,7 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
   const [donor, setDonor] = useState(null);
   const [linkedCases, setLinkedCases] = useState([]);
   const [lookup, setLookup] = useState({ busy: false, message: "Type the donor ID, e.g. AB/6283 or AB6283." });
-  const [form, setForm] = useState({ coupleId: "", patientName: "", registrationId: "", date: today, reportTime: nowTime(), sampleDate: today, sampleTime: nowTime(), sampleId: "", signerId: activeSigners[0]?.signerId || "", first: "", last: "" });
+  const [form, setForm] = useState({ coupleId: "", patientName: "", registrationId: "", date: today, reportTime: nowTime(), sampleDate: today, sampleTime: nowTime(), sampleId: "", signerId: activeSigners[0]?.signerId || "", signer2Id: activeSigners[1]?.signerId || "", first: "", last: "" });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -42,10 +42,7 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
   const maskLocked = (donor?.aadhaarMasked || "").length >= 12;
   const digits = value => value.replace(/\D/g, "").slice(0, 2);
 
-  const fillFromCase = selected => setForm(current => ({
-    ...current, coupleId: selected?.coupleId || "",
-    patientName: selected?.wife?.name || selected?.husband?.name || ""
-  }));
+  const fillFromCase = selected => setForm(current => ({ ...current, coupleId: selected?.coupleId || "" }));
 
   // Loads the donor's vials and keeps only cases whose mapped vials all belong to this donor.
   const chooseDonor = async chosen => {
@@ -100,16 +97,18 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
 
   const buildData = () => ({
     date: form.date, reportTime: form.reportTime, sampleDate: form.sampleDate, sampleTime: form.sampleTime, sampleId: form.sampleId.trim(),
-    patientName: form.patientName.trim(), registrationId: form.registrationId.trim(),
+    // The patient name comes from the selected couple case (wife, else husband).
+    patientName: couple.wife?.name || couple.husband?.name || "", registrationId: form.registrationId.trim(),
     bankName: bank.bankName.trim(), bankRegistrationNumber: bank.bankRegistrationNumber.trim(),
     ...hospitalNames(hospitals, couple.hospitalId, couple.centreId),
-    vials: couple.mappedVialIds, donor: donor.donorId, aadhaarMasked: `${form.first}••••••••${form.last}`, signerId: form.signerId
+    vials: couple.mappedVialIds, donor: donor.donorId, aadhaarMasked: `${form.first}••••••••${form.last}`, signerId: form.signerId, signer2Id: form.signer2Id
   });
 
   const check = () => {
     if (!donor) return "Search for and select the donor first.";
     if (!couple) return "Select a couple case linked to this donor.";
     if (!formRef.current.reportValidity()) return "skip";
+    if (!form.signer2Id || form.signer2Id === form.signerId) return "Select two different authorised signatories.";
     if (!/^\d{2}$/.test(form.first) || !/^\d{2}$/.test(form.last)) return "Enter exactly two Aadhaar digits at each end. Never enter the full Aadhaar number.";
     return "";
   };
@@ -120,7 +119,7 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
     setError("");
     setPreview({
       declaration: { declarationId: "PREVIEW", coupleId: couple.coupleId, hospitalId: couple.hospitalId, centreId: couple.centreId, vialIds: couple.mappedVialIds, declarationData: { ...buildData(), aadhaarMasked: donor.aadhaarMasked || "" } },
-      couple, donor, signer: signers.find(item => item.signerId === form.signerId)
+      couple, donor, signer: signers.find(item => item.signerId === form.signerId), signer2: signers.find(item => item.signerId === form.signer2Id)
     });
     // Remember the bank details as soon as they have been previewed.
     try { localStorage.setItem(BANK_KEY, JSON.stringify(bank)); } catch { /* storage unavailable */ }
@@ -184,8 +183,7 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
             <>
               <Field {...fieldProps} label="Couple case linked to this donor" name="coupleId" required disabled={!linkedCases.length}
                 onValue={value => { fillFromCase(linkedCases.find(item => item.coupleId === value)); return value; }}
-                choices={linkedCases.length ? linkedCases.map(item => ({ value: item.coupleId, label: `${item.coupleId} · ${item.hospitalId} · ${(item.mappedVialIds || []).join(", ")}` })) : [{ value: "", label: "No linked case" }]} />
-              <Field {...fieldProps} label="Patient name" name="patientName" required />
+                choices={linkedCases.length ? linkedCases.map(item => ({ value: item.coupleId, label: [item.coupleId, [item.wife?.name, item.husband?.name].filter(Boolean).join(" W/O "), `${(item.mappedVialIds || []).length} vial(s)`].filter(Boolean).join(" · ") })) : [{ value: "", label: "No linked case" }]} />
               <Field {...fieldProps} label="Registration ID" name="registrationId" required />
               <Field {...fieldProps} label="Sample date" name="sampleDate" type="date" required col="col-md-3" />
               <Field {...fieldProps} label="Sample time" name="sampleTime" type="time" required col="col-md-3" />
@@ -194,7 +192,8 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
               <Field {...fieldProps} label="Sample ID (barcode)" name="sampleId" maxLength={40} placeholder="Leave blank to use the declaration ID" hint="Letters, numbers and symbols print as a barcode." />
               <Field form={bank} setForm={setBank} label="ART Bank name" name="bankName" required maxLength={120} />
               <Field form={bank} setForm={setBank} label="ART Bank regd. no." name="bankRegistrationNumber" required maxLength={80} placeholder="e.g. PB/AB/2022/10041/AB/SAS Nagar/017" />
-              <Field {...fieldProps} label="Authorised signatory" name="signerId" required choices={activeSigners.length ? activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` })) : [{ value: "", label: "No active signatory available" }]} />
+              <Field {...fieldProps} label="Authorised signatory 1 (doctor)" name="signerId" required choices={activeSigners.length ? [{ value: "", label: "Select signatory" }, ...activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` }))] : [{ value: "", label: "No active signatory available" }]} />
+              <Field {...fieldProps} label="Authorised signatory 2 (doctor)" name="signer2Id" required choices={activeSigners.length ? [{ value: "", label: "Select signatory" }, ...activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` }))] : [{ value: "", label: "No active signatory available" }]} hint={activeSigners.length < 2 ? "Add a second active signatory in Signatures first." : undefined} />
               <Field {...fieldProps} label="Donor Aadhaar first two digits" name="first" required placeholder="00" maxLength={2} inputMode="numeric" readOnly={maskLocked} onValue={digits} />
               <Field {...fieldProps} label="Donor Aadhaar last two digits" name="last" required placeholder="00" maxLength={2} inputMode="numeric" readOnly={maskLocked} onValue={digits} />
             </>
@@ -305,7 +304,8 @@ export default function DeclarationsPage() {
     const couple = couples.find(item => item.coupleId === declaration.coupleId);
     const donor = donors.find(item => item.donorId === declaration.declarationData?.donor);
     const signer = declaration.signerSnapshot || signers.find(item => item.signerId === declaration.signerId);
-    setModal({ type: "preview", paper: { declaration, couple, donor, signer, ...hospitalNames(hospitals, declaration.hospitalId, declaration.centreId) } });
+    const signer2 = declaration.signer2Snapshot || (declaration.signer2Id ? signers.find(item => item.signerId === declaration.signer2Id) : null);
+    setModal({ type: "preview", paper: { declaration, couple, donor, signer, signer2, ...hospitalNames(hospitals, declaration.hospitalId, declaration.centreId) } });
   };
   const runAction = async (action, declaration) => {
     setMessage(null);

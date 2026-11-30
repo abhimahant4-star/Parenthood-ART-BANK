@@ -78,6 +78,8 @@ function makeSnapshot(declaration, version, metadata = {}) {
     vialIds: deepClone(source.vialIds || []),
     signerId: deepClone(source.signerId),
     signerSnapshot: deepClone(source.signerSnapshot),
+    signer2Id: deepClone(source.signer2Id),
+    signer2Snapshot: deepClone(source.signer2Snapshot),
     correctionRequestId: metadata.correctionRequestId,
     createdBy: metadata.createdBy,
     createdAt: metadata.createdAt ? new Date(metadata.createdAt) : new Date()

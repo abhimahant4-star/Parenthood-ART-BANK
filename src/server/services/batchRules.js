@@ -35,6 +35,9 @@ function isQuarantineComplete(quarantineEnd, currentTime = new Date()) {
 const BATCH_NUMBER_OFFSET = 100;
 const MAX_BATCH_SEQUENCE = 9999899;
 const BLOOD_GROUP_PATTERN = /^(AB|A|B|O)[+-]$/;
+const MAX_VIALS_PER_BATCH = 2;
+// AB+ -> ABP, AB- -> ABN (P = positive, N = negative); used as the batch ID prefix.
+const batchPrefix = group => `${group.slice(0, -1)}${group.endsWith("+") ? "P" : "N"}`;
 
 function normalizeBloodGroup(bloodGroup) {
   const value = typeof bloodGroup === "string" ? bloodGroup.trim().toUpperCase() : "";
@@ -47,18 +50,18 @@ function formatBatchId(bloodGroup, sequence) {
   if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > MAX_BATCH_SEQUENCE) {
     throw new RangeError(`Batch sequence must be from 1 to ${MAX_BATCH_SEQUENCE}.`);
   }
-  return `${group}${sequence + BATCH_NUMBER_OFFSET}`;
+  return `${batchPrefix(group)}${sequence + BATCH_NUMBER_OFFSET}`;
 }
 
 function makeVialIds(batchId, count, bloodGroup) {
-  if (!Number.isInteger(Number(count)) || Number(count) < 1 || Number(count) > 5) {
-    throw new RangeError("Vial count must be from 1 to 5.");
+  if (!Number.isInteger(Number(count)) || Number(count) < 1 || Number(count) > MAX_VIALS_PER_BATCH) {
+    throw new RangeError(`Vial count must be from 1 to ${MAX_VIALS_PER_BATCH}.`);
   }
   const group = normalizeBloodGroup(bloodGroup);
-  const match = typeof batchId === "string" ? batchId.match(/^((?:AB|A|B|O)[+-])([1-9]\d{2,6})$/) : null;
+  const match = typeof batchId === "string" ? batchId.match(/^((?:AB|A|B|O)[PN])([1-9]\d{2,6})$/) : null;
   if (!match || Number(match[2]) <= BATCH_NUMBER_OFFSET) throw new TypeError("A valid batch ID is required.");
-  if (match[1] !== group) throw new TypeError("The batch ID must start with the donor's blood group.");
+  if (match[1] !== batchPrefix(group)) throw new TypeError("The batch ID must start with the donor's blood group.");
   return Array.from({ length: Number(count) }, (_, index) => `${batchId}-${index + 1}`);
 }
 
-module.exports = { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds };
+module.exports = { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds };

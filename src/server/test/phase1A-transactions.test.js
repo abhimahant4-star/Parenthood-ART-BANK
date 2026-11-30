@@ -74,11 +74,12 @@ async function createDonor() {
   return Donor.create({ donorId, unitNumber: `UNIT-${crypto.randomUUID().slice(0, 10)}`, name: "Phase 1A Test Donor", bloodGroup: "O+" });
 }
 
-async function createVial({ status = "AVAILABLE_AT_ART_BANK", hospital = null, centre = null, quarantineEnd = new Date(Date.now() - 1000), vialId = `TEST-VIAL-${runId}-${crypto.randomUUID()}`, statusHistory = [{ status, at: new Date() }] } = {}) {
+async function createVial({ status = "AVAILABLE_AT_ART_BANK", hospital = null, centre = null, quarantineEnd = new Date(Date.now() - 1000), vialId = `TEST-VIAL-${runId}-${crypto.randomUUID()}`, statusHistory = [{ status, at: new Date() }], donorId = `TEST-DONOR-LINK-${runId}-${crypto.randomUUID()}` } = {}) {
   tracked.vials.push(vialId);
+  // Each vial gets its own donor unless a test passes one: a donor can be mapped to only one couple.
   return Vial.create({
     vialId,
-    donorId: `TEST-DONOR-LINK-${runId}`,
+    donorId,
     batchId: `TEST-BATCH-LINK-${runId}`,
     bloodGroup: "O+",
     status,
@@ -205,6 +206,26 @@ test("possible donor duplicate lookup searches full records and returns minimize
   const hospitalDenied = await request(`/api/donors/possible-duplicates?${params}`, hospitalToken);
   assert.equal(hospitalDenied.status, 403);
   assert.equal(hospitalDenied.body.errorCode, "FORBIDDEN");
+});
+
+test("possible donor duplicate lookup by Aadhaar matches the stored hash only", async () => {
+  const donorId = `TEST-AADHAAR-LOOKUP-${runId}-${crypto.randomUUID()}`;
+  tracked.donors.push(donorId);
+  const aadhaar = `9${String(Date.now()).slice(-11)}`.padEnd(12, "0");
+  await Donor.create({ donorId, uhid: `AAD${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`, bloodGroup: "O+", aadhaarHash: crypto.createHash("sha256").update(aadhaar).digest("hex"), aadhaarMasked: "99••••••••00" });
+
+  const match = await request("/api/donors/possible-duplicates", bankToken, "POST", { aadhaar });
+  assert.equal(match.status, 200);
+  assert.equal(match.body.data.matches, 1);
+  assert.equal(match.body.data.donors[0].donorId, donorId);
+  assert.equal(Object.hasOwn(match.body.data.donors[0], "aadhaarHash"), false);
+
+  const invalid = await request("/api/donors/possible-duplicates", bankToken, "POST", { aadhaar: "123" });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.errorCode, "INVALID_DUPLICATE_LOOKUP");
+
+  const hospitalDenied = await request("/api/donors/possible-duplicates", hospitalToken, "POST", { aadhaar });
+  assert.equal(hospitalDenied.status, 403);
 });
 
 test("concurrent donor registrations with one manual ID return the established duplicate response", async () => {
@@ -408,7 +429,7 @@ test("batch creation commits batch and numbered vial IDs beginning at 3", async 
     donorId: donor.donorId,
     batchDate: new Date().toISOString(),
     collectionAt: collectedAt,
-    vialCount: 3,
+    vialCount: 2,
     bloodGroup: "A+",
     stockClassification: "KARYOTYPE_TESTED"
   });
@@ -418,11 +439,11 @@ test("batch creation commits batch and numbered vial IDs beginning at 3", async 
   }
   assert.equal(response.status, 201);
   assert.equal(response.body.success, true);
-  assert.equal(response.body.data.vials.length, 3);
-  assert.match(response.body.data.batch.batchId, /^O\+\d{3,7}$/);
-  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2, 3].map(number => `${response.body.data.batch.batchId}-${number}`));
+  assert.equal(response.body.data.vials.length, 2);
+  assert.match(response.body.data.batch.batchId, /^OP\d{3,7}$/);
+  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
   assert.ok(response.body.data.vials.every(vial => vial.bloodGroup === "O+" && vial.stockClassification === "KARYOTYPE_TESTED"));
-  assert.equal(await Vial.countDocuments({ batchId: response.body.data.batch.batchId }), 3);
+  assert.equal(await Vial.countDocuments({ batchId: response.body.data.batch.batchId }), 2);
 });
 
 test("batch collection enforces date-only input and a six-month donor interval", async () => {
@@ -435,20 +456,20 @@ test("batch collection enforces date-only input and a six-month donor interval",
   await Batch.create({ batchId: previousBatchId, donor: { donorId: donor.donorId }, collectionAt: recentCollection, vialCount: 3 });
 
   const blocked = await request("/api/batches", bankToken, "POST", {
-    donorId: donor.donorId, collectionAt: today.toISOString().slice(0, 10), vialCount: 3
+    donorId: donor.donorId, collectionAt: today.toISOString().slice(0, 10), vialCount: 2
   });
   assert.equal(blocked.status, 400);
   assert.equal(blocked.body.errorCode, "DONOR_COLLECTION_INTERVAL");
   assert.ok(blocked.body.data?.nextAllowedDate);
 
   const dateTime = await request("/api/batches", bankToken, "POST", {
-    donorId: donor.donorId, collectionAt: `${today.toISOString().slice(0, 10)}T09:30`, vialCount: 3
+    donorId: donor.donorId, collectionAt: `${today.toISOString().slice(0, 10)}T09:30`, vialCount: 2
   });
   assert.equal(dateTime.status, 400);
   assert.equal(dateTime.body.errorCode, "INVALID_BATCH_DATES");
 
   const invalidCount = await request("/api/batches", bankToken, "POST", {
-    donorId: donor.donorId, collectionAt: today.toISOString().slice(0, 10), vialCount: 6
+    donorId: donor.donorId, collectionAt: today.toISOString().slice(0, 10), vialCount: 3
   });
   assert.equal(invalidCount.status, 400);
   assert.equal(invalidCount.body.errorCode, "INVALID_BATCH");
@@ -476,7 +497,7 @@ test("batch collection allows the six-month boundary and persists the donor bloo
     donorId: donor.donorId,
     batchDate: now.toISOString(),
     collectionAt: today.toISOString().slice(0, 10),
-    vialCount: 5,
+    vialCount: 2,
     bloodGroup: "A+",
     stockClassification: "NORMAL_STOCK"
   });
@@ -486,8 +507,8 @@ test("batch collection allows the six-month boundary and persists the donor bloo
   }
   assert.equal(response.status, 201);
   assert.equal(response.body.data.batch.bloodGroup, "O+");
-  assert.match(response.body.data.batch.batchId, /^O\+\d{3,7}$/);
-  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2, 3, 4, 5].map(number => `${response.body.data.batch.batchId}-${number}`));
+  assert.match(response.body.data.batch.batchId, /^OP\d{3,7}$/);
+  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
   assert.equal(new Date(response.body.data.batch.quarantineEnd).toISOString().slice(0, 10), addCalendarMonths(today, 6).toISOString().slice(0, 10));
   assert.equal((await Donor.findById(donor._id)).lastCollectionAt.toISOString().slice(0, 10), today.toISOString().slice(0, 10));
 });
@@ -682,7 +703,7 @@ test("batch creation rolls back batch write if vial insertion fails", async () =
     }, async () => {
       const collectedAt = new Date().toISOString().slice(0, 10);
       const response = await request("/api/batches", bankToken, "POST", {
-        donorId: donor.donorId, batchDate: new Date().toISOString(), collectionAt: collectedAt, vialCount: 3, bloodGroup: "O+"
+        donorId: donor.donorId, batchDate: new Date().toISOString(), collectionAt: collectedAt, vialCount: 2, bloodGroup: "O+"
       });
       assert.equal(response.status, 500);
       assert.equal(response.body.errorCode, "BATCH_CREATE_ERROR");
@@ -1127,6 +1148,43 @@ test("mapping applies hospital and centre scope in database record queries", asy
   assert.equal((await Vial.findOne({ vialId: vialInOtherCentre.vialId })).status, "UNUSED_AT_HOSPITAL");
 });
 
+test("mapping by Donor ID maps all of the donor's unused vials and a donor maps to only one couple", async () => {
+  const donor = await createDonor();
+  const manualDonorId = `MAP-${crypto.randomUUID().slice(0, 12)}`;
+  tracked.manualDonorIds.push(manualDonorId);
+  await Donor.updateOne({ donorId: donor.donorId }, { $set: { manualDonorId } });
+  const first = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId, donorId: donor.donorId });
+  const second = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId, donorId: donor.donorId });
+  const couple = await createCouple();
+  const otherCouple = await createCouple();
+
+  const mapped = await request("/api/mappings/donor", hospitalToken, "POST", { coupleId: couple.coupleId, donor: manualDonorId.toLowerCase() });
+  assert.equal(mapped.status, 201);
+  assert.deepEqual([...mapped.body.data.vialIds].sort(), [first.vialId, second.vialId].sort());
+  assert.equal(await Vial.countDocuments({ vialId: { $in: [first.vialId, second.vialId] }, status: "MAPPED_USED" }), 2);
+  assert.deepEqual([...(await Couple.findOne({ coupleId: couple.coupleId })).mappedVialIds].sort(), [first.vialId, second.vialId].sort());
+
+  // A later vial of the same donor cannot go to a different couple, by donor or by vial.
+  const late = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId, donorId: donor.donorId });
+  const byDonor = await request("/api/mappings/donor", hospitalToken, "POST", { coupleId: otherCouple.coupleId, donor: manualDonorId });
+  assert.equal(byDonor.status, 409);
+  assert.equal(byDonor.body.errorCode, "DONOR_ALREADY_MAPPED");
+  const byVial = await request("/api/mappings", hospitalToken, "POST", { coupleId: otherCouple.coupleId, vialId: late.vialId });
+  assert.equal(byVial.status, 409);
+  assert.equal(byVial.body.errorCode, "DONOR_ALREADY_MAPPED");
+  assert.equal((await Vial.findOne({ vialId: late.vialId })).status, "UNUSED_AT_HOSPITAL");
+
+  // A couple holding one donor cannot take another donor's vial.
+  const strangerVial = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId });
+  const mixed = await request("/api/mappings", hospitalToken, "POST", { coupleId: couple.coupleId, vialId: strangerVial.vialId });
+  assert.equal(mixed.status, 409);
+  assert.equal(mixed.body.errorCode, "COUPLE_HAS_OTHER_DONOR");
+
+  const unknown = await request("/api/mappings/donor", hospitalToken, "POST", { coupleId: otherCouple.coupleId, donor: "NO-SUCH-DONOR-ID" });
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.errorCode, "DONOR_NOT_FOUND");
+});
+
 test("only one concurrent couple mapping can claim a shared vial", async () => {
   const vial = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId });
   const first = await createCouple();
@@ -1170,10 +1228,13 @@ test("vial list pagination preserves the array contract and reports exact hospit
   assert.deepEqual(firstPage.body.pagination, { skip: 0, limit: 1, total: 2, hasMore: true });
   assert.ok([firstVial.vialId, secondVial.vialId].includes(firstPage.body.data[0].vialId));
   assert.notEqual(firstPage.body.data[0].vialId, otherCentreVial.vialId);
-  for (const field of ["donorId", "donorUhid", "batchId", "statusHistory"]) assert.equal(Object.hasOwn(firstPage.body.data[0], field), false);
+  // Hospitals see the donor's Donor ID and UHID, never the internal donor ID, batch ID or history.
+  for (const field of ["donorId", "batchId", "statusHistory"]) assert.equal(Object.hasOwn(firstPage.body.data[0], field), false);
+  for (const field of ["donorUhid", "donorManualId"]) assert.equal(Object.hasOwn(firstPage.body.data[0], field), true);
   const vialDetails = await request(`/api/vials/${encodeURIComponent(firstPage.body.data[0].vialId)}`, hospitalToken);
   assert.equal(vialDetails.status, 200);
   for (const field of ["donorId", "batchId", "statusHistory"]) assert.equal(Object.hasOwn(vialDetails.body.data, field), false);
+  for (const field of ["donorUhid", "donorManualId"]) assert.equal(Object.hasOwn(vialDetails.body.data, field), true);
 
   const secondPage = await request(`/api/vials?status=CREATED&donorId=${donorFilter}&limit=1&skip=1`, hospitalToken);
   assert.equal(secondPage.status, 200);

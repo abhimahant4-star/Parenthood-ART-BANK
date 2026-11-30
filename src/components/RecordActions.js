@@ -141,7 +141,7 @@ export function EditDonorModal({ donor, onClose, onSaved }) {
     <Modal title={`Edit donor ${donor.uhid || donor.donorId}`} onClose={onClose} footer={<SaveFooter formId="editDonorForm" saving={saving} onClose={onClose} />}>
       <Alert message={error} />
       <form id="editDonorForm" className="row g-3" onSubmit={submit}>
-        <Field {...fieldProps} label="Full legal name" name="name" required />
+        <Field {...fieldProps} label="Name (optional)" name="name" maxLength={160} />
         <Field {...fieldProps} label="Manual donor ID" name="manualDonorId" required maxLength={50} />
         <Field {...fieldProps} label="Marital status" name="maritalStatus" required choices={[{ value: "MARRIED", label: "Married" }, { value: "UNMARRIED", label: "Unmarried" }]} />
         <Field {...fieldProps} label="Date of birth" name="dob" type="date" required />

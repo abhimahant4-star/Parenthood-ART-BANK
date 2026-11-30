@@ -5,7 +5,7 @@ const schema=new mongoose.Schema({
   manualDonorId:{type:String,unique:true,sparse:true,index:true,maxlength:50},
   unitNumber:{type:String,unique:true,sparse:true,index:true,maxlength:30},
   lastCollectionAt:Date,
-  name:{type:String,required:true},
+  name:{type:String,default:""},
   aadhaarHash:String,
   aadhaarMasked:String,
   dob:Date,

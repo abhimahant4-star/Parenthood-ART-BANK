@@ -2,31 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
-import { Alert, Badge, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, usePagedList } from "@/components/ui";
+import { EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "@/components/CoupleFields";
+import { Alert, Badge, DataTable, Icon, IdTag, LoadMore, Modal, PageTitle, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment } from "@/lib/api";
 import { validUploadFile } from "@/lib/format";
 
-const ID_TYPES = [{ value: "", label: "Select ID type" }, ...["Aadhaar", "Passport", "Voter ID", "Driving licence", "Other approved ID"].map(value => ({ value, label: value }))];
-const EMPTY_FORM = { hName: "", hType: "", hNumber: "", wName: "", wType: "", wNumber: "" };
-
-function PartnerFields({ prefix, title, form, setForm, setFile }) {
-  const isAadhaar = form[`${prefix}Type`] === "Aadhaar";
-  const fieldProps = { form, setForm };
-  return (
-    <>
-      <h6 className="mb-3">{title}</h6>
-      <div className="row g-3">
-        <Field {...fieldProps} label="Full name" name={`${prefix}Name`} required />
-        <Field {...fieldProps} label={<>Identity document type <span className="text-danger" title="Required for at least one partner">*</span></>} name={`${prefix}Type`} choices={ID_TYPES} />
-        <Field {...fieldProps} label={<>Identity document number <span className="text-danger" title="Required for at least one partner">*</span></>} name={`${prefix}Number`} maxLength={isAadhaar ? 12 : 160} inputMode={isAadhaar ? "numeric" : "text"} pattern={isAadhaar ? "[0-9]{1,12}" : undefined} title={isAadhaar ? "Aadhaar numbers must contain no more than 12 digits." : undefined} />
-        <div className="col-md-6">
-          <label className="form-label" htmlFor={`${prefix}File`}>Identity document (optional, PDF/JPG/PNG, max 10 MB)</label>
-          <input id={`${prefix}File`} type="file" className="form-control" accept=".pdf,.jpg,.jpeg,.png" onChange={event => setFile(event.target.files[0] || null)} />
-        </div>
-      </div>
-    </>
-  );
-}
+const EMPTY_FORM = EMPTY_COUPLE_FORM;
 
 function NewCoupleModal({ user, onClose, onSaved }) {
   const [form, setForm] = useState(EMPTY_FORM);
@@ -42,14 +23,8 @@ function NewCoupleModal({ user, onClose, onSaved }) {
     setError("");
     const files = [{ label: "Partner one ID", file: partnerOneFile }, { label: "Partner two ID", file: partnerTwoFile }].filter(item => item.file);
     if (files.some(item => !validUploadFile(item.file))) return setError("Uploaded identity files must be PDF, JPG or PNG and no larger than 10 MB each.");
-    const husband = { name: form.hName.trim(), idType: form.hType, idNumber: form.hNumber.trim() };
-    const wife = { name: form.wName.trim(), idType: form.wType, idNumber: form.wNumber.trim() };
-    if (!createdId) {
-      if ([husband, wife].some(person => person.idType && !person.idNumber)) return setError("Enter the document number for each selected ID type.");
-      if ([husband, wife].some(person => person.idNumber && !person.idType)) return setError("Select the ID type for each entered document number.");
-      if (![husband, wife].some(person => person.idType && person.idNumber)) return setError("Enter an ID type and number for at least one partner.");
-      if ([husband, wife].some(person => person.idType === "Aadhaar" && person.idNumber && !/^\d{1,12}$/.test(person.idNumber))) return setError("Aadhaar numbers must contain no more than 12 digits.");
-    }
+    const { husband, wife, error: formError } = coupleFromForm(form);
+    if (!createdId && formError) return setError(formError);
     setSaving(true);
     let coupleId = createdId;
     try {
@@ -126,37 +101,53 @@ function CoupleDetailModal({ couple, mayViewIdentity, onClose }) {
   );
 }
 
-// Letters, digits only, upper case: "a+101-2", "A101 2" and "A+101-2" all compare as "A1012".
-const compactVialId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+// Letters and digits only, upper case: "ab/6283", "AB 6283" and "AB6283" all compare as "AB6283".
+const compactId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+const donorKey = vial => vial.donorManualId || vial.donorUhid || "";
+const stockText = value => (value === "KARYOTYPE_TESTED" ? "Karyotype tested" : value === "NORMAL_STOCK" ? "Normal stock" : "Stock type not set");
+
+// Groups unused vials by donor so the hospital picks a donor, not a single vial.
+const groupByDonor = vials => {
+  const groups = new Map();
+  for (const vial of vials) {
+    const key = donorKey(vial);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, { key, donorManualId: vial.donorManualId, donorUhid: vial.donorUhid, bloodGroup: vial.bloodGroup, stockTypes: new Set(), count: 0 });
+    const group = groups.get(key);
+    group.count += 1;
+    group.stockTypes.add(stockText(vial.stockClassification));
+  }
+  return [...groups.values()];
+};
 
 function MapVialModal({ couple, onClose, onSaved }) {
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState([]);
   const [selected, setSelected] = useState(null);
   const [searching, setSearching] = useState(false);
-  const [status, setStatus] = useState("Type the vial ID printed on the vial label.");
+  const [status, setStatus] = useState("Type the Donor ID (or UHID) of the donor to map.");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Searches only unused vials in this hospital's own stock, while the user types.
   const search = useCallback(async text => {
     const typed = text.trim();
-    if (compactVialId(typed).length < 2) {
+    if (compactId(typed).length < 2) {
       setMatches([]);
-      setStatus("Type the vial ID printed on the vial label.");
+      setStatus("Type the Donor ID (or UHID) of the donor to map.");
       return;
     }
     setSearching(true);
     try {
-      const result = await apiRequest(`/vials?${new URLSearchParams({ status: "UNUSED_AT_HOSPITAL", q: typed, limit: "20" })}`);
-      const found = result.data || [];
-      setMatches(found);
-      const exact = found.find(vial => compactVialId(vial.vialId) === compactVialId(typed));
+      const result = await apiRequest(`/vials?${new URLSearchParams({ status: "UNUSED_AT_HOSPITAL", q: typed, limit: "100" })}`);
+      const donors = groupByDonor(result.data || []);
+      setMatches(donors);
+      const exact = donors.find(donor => [donor.donorManualId, donor.donorUhid].some(id => id && compactId(id) === compactId(typed)));
       if (exact) {
         setSelected(exact);
-        setStatus(`Vial ${exact.vialId} found.`);
+        setStatus(`Donor ${exact.donorManualId || exact.donorUhid} found.`);
       } else {
-        setStatus(found.length ? `${found.length} matching vial${found.length === 1 ? "" : "s"} in your unused stock. Select one below.` : "No unused vial in your stock matches this ID. Check the label and try again.");
+        setStatus(donors.length ? `${donors.length} matching donor${donors.length === 1 ? "" : "s"} with unused vials in your stock. Select one below.` : "No donor with unused vials in your stock matches this ID. Check the Donor ID and try again.");
       }
     } catch (searchError) {
       setStatus(searchError.message || "Search failed. Try again.");
@@ -176,33 +167,41 @@ function MapVialModal({ couple, onClose, onSaved }) {
     setSaving(true);
     setError("");
     try {
-      await apiRequest("/mappings", { method: "POST", body: { coupleId: couple.coupleId, vialId: selected.vialId } });
+      await apiRequest("/mappings/donor", { method: "POST", body: { coupleId: couple.coupleId, donor: selected.donorManualId || selected.donorUhid } });
       onSaved();
     } catch (saveError) { setError(saveError.message); setSaving(false); }
   };
 
+  const donorBadges = donor => (
+    <>
+      <span className="nl-donor-id"><Icon name="lock-fill" />{donor.donorManualId || "—"}</span>
+      {donor.donorUhid && <IdTag value={donor.donorUhid} icon="fingerprint" tone="slate" />}
+      <span className="nl-pill nl-pill-blood">{donor.bloodGroup || "—"}</span>
+      <span className="small text-secondary">{[...donor.stockTypes].join(", ")}</span>
+      <span className="small fw-semibold">{donor.count} vial{donor.count === 1 ? "" : "s"}</span>
+    </>
+  );
+
   return (
-    <Modal title="Map vial to couple" onClose={onClose} footer={<>
+    <Modal title="Map donor to couple" onClose={onClose} footer={<>
       <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn btn-primary" form="mapForm" disabled={!selected || saving}>{saving ? "Saving…" : selected ? `Map ${selected.vialId}` : "Confirm mapping"}</button>
+      <button className="btn btn-primary" form="mapForm" disabled={!selected || saving}>{saving ? "Saving…" : selected ? `Map ${selected.count} vial${selected.count === 1 ? "" : "s"}` : "Confirm mapping"}</button>
     </>}>
       <Alert message={error} />
       <form id="mapForm" onSubmit={submit}>
-        <label className="form-label" htmlFor="mapVialSearch">Vial ID <span className="text-danger">*</span></label>
+        <label className="form-label" htmlFor="mapDonorSearch">Donor ID <span className="text-danger">*</span></label>
         <div className="map-vial-search">
-          <Icon name="upc-scan" />
-          <input id="mapVialSearch" className="form-control" autoComplete="off" autoFocus placeholder="Enter vial ID, e.g. A+101-2 or A1012" value={query}
-            onChange={event => { setQuery(event.target.value); setSelected(null); }} aria-describedby="mapVialStatus" />
+          <Icon name="search" />
+          <input id="mapDonorSearch" className="form-control" autoComplete="off" autoFocus placeholder="Enter Donor ID, e.g. AB/6283, or UHID" value={query}
+            onChange={event => { setQuery(event.target.value); setSelected(null); }} aria-describedby="mapDonorStatus" />
         </div>
-        <div id="mapVialStatus" className="small text-secondary mt-2" aria-live="polite">{searching ? "Searching…" : status}</div>
+        <div id="mapDonorStatus" className="small text-secondary mt-2" aria-live="polite">{searching ? "Searching…" : status}</div>
 
         {!selected && matches.length > 0 && (
-          <div className="map-vial-results" role="listbox" aria-label="Matching vials">
-            {matches.map(vial => (
-              <button key={vial.vialId} type="button" role="option" aria-selected="false" className="map-vial-option" onClick={() => { setSelected(vial); setQuery(vial.vialId); setStatus(`Vial ${vial.vialId} selected.`); }}>
-                <IdTag value={vial.vialId} icon="droplet-half" />
-                <span className="nl-pill nl-pill-blood">{vial.bloodGroup || "—"}</span>
-                <span className="text-secondary small">{vial.stockClassification === "KARYOTYPE_TESTED" ? "Karyotype tested" : "Normal stock"}</span>
+          <div className="map-vial-results" role="listbox" aria-label="Matching donors">
+            {matches.map(donor => (
+              <button key={donor.key} type="button" role="option" aria-selected="false" className="map-vial-option" onClick={() => { setSelected(donor); setQuery(donor.donorManualId || donor.donorUhid); setStatus(`Donor ${donor.donorManualId || donor.donorUhid} selected.`); }}>
+                {donorBadges(donor)}
               </button>
             ))}
           </div>
@@ -212,15 +211,13 @@ function MapVialModal({ couple, onClose, onSaved }) {
           <div className="map-vial-selected">
             <div className="d-flex flex-wrap align-items-center gap-2">
               <Icon name="check-circle-fill" className="text-success" />
-              <IdTag value={selected.vialId} icon="droplet-half" />
-              <span className="nl-pill nl-pill-blood">{selected.bloodGroup || "—"}</span>
-              <span className="small text-secondary">{selected.stockClassification === "KARYOTYPE_TESTED" ? "Karyotype tested" : "Normal stock"}</span>
+              {donorBadges(selected)}
             </div>
-            <div className="small mt-2">Will be mapped to case <strong>{couple.coupleId}</strong>.</div>
+            <div className="small mt-2">All {selected.count} unused vial{selected.count === 1 ? "" : "s"} of this donor will be mapped to case <strong>{couple.coupleId}</strong>.</div>
           </div>
         )}
       </form>
-      <div className="alert alert-warning small mt-3 mb-0"><Icon name="exclamation-triangle" className="me-1" />Once mapped, this vial is treated as used and cannot be returned to stock.</div>
+      <div className="alert alert-warning small mt-3 mb-0"><Icon name="exclamation-triangle" className="me-1" />Mapped vials are treated as used and cannot be returned to stock. A donor can be mapped to only one couple case.</div>
     </Modal>
   );
 }
@@ -246,7 +243,7 @@ export default function CouplesPage() {
               <td><Badge status={couple.status} /></td>
               <td>
                 <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "view", couple })}>Open</button>{" "}
-                {hospital && couple.status !== "MAPPED_USED" && <button className="btn btn-sm btn-primary" type="button" onClick={() => setModal({ type: "map", couple })}>Map vial</button>}
+                {hospital && couple.status !== "MAPPED_USED" && <button className="btn btn-sm btn-primary" type="button" onClick={() => setModal({ type: "map", couple })}>Map donor</button>}
               </td>
             </tr>
           ))}

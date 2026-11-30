@@ -9,11 +9,11 @@ const { flexibleIdPattern } = require("../utils/flexibleSearch");
 const { deleteBatch, updateBatch } = require("../services/recordAdminService");
 const { withTransaction, RouteError, sendRouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
-const { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds } = require("../services/batchRules");
+const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds } = require("../services/batchRules");
 
 async function nextBatchId(bloodGroup) {
-  // One running counter per blood group: O+101, O+102, ... and separately B-101, B-102, ...
-  // Older BAT- and ARTB- IDs are kept as they are.
+  // One running counter per blood group: OP101, OP102, ... and separately BN101, BN102, ...
+  // (P = positive, N = negative). Older O+101, BAT- and ARTB- IDs are kept as they are.
   const name = `batch-${bloodGroup}`;
   await IdSequence.init();
   let sequence;
@@ -116,8 +116,8 @@ router.post(
 
       const selectedBatchDate = batchDate ? new Date(batchDate) : new Date();
       const selectedStockClassification = stockClassification || "NORMAL_STOCK";
-      if (!donorId || !collectionAt || !["KARYOTYPE_TESTED", "NORMAL_STOCK"].includes(selectedStockClassification) || !Number.isInteger(Number(vialCount)) || Number(vialCount) < 1 || Number(vialCount) > 5) {
-        return res.status(400).json({ success: false, message: "A donor, collection date, and vial count from 1 to 5 are required", errorCode: "INVALID_BATCH" });
+      if (!donorId || !collectionAt || !["KARYOTYPE_TESTED", "NORMAL_STOCK"].includes(selectedStockClassification) || !Number.isInteger(Number(vialCount)) || Number(vialCount) < 1 || Number(vialCount) > MAX_VIALS_PER_BATCH) {
+        return res.status(400).json({ success: false, message: `A donor, collection date, and vial count from 1 to ${MAX_VIALS_PER_BATCH} are required`, errorCode: "INVALID_BATCH" });
       }
       const collectionDate = parseCollectionDate(collectionAt);
       const today = new Date();

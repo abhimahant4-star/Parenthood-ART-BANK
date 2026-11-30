@@ -49,7 +49,7 @@ const ageOn = (dob, day) => {
 
 const upper = value => String(value || "").trim().toUpperCase();
 
-export function DeclarationPaper({ declaration, couple, donor, signer, hospitalName, centreName }) {
+export function DeclarationPaper({ declaration, couple, donor, signer, signer2, hospitalName, centreName }) {
   const data = declaration.declarationData || {};
   const vials = declaration.vialIds || data.vials || [];
   const donorNumber = data.donorNumber || donor?.manualDonorId || donor?.uhid || donor?.donorId || data.donor || "—";
@@ -61,7 +61,10 @@ export function DeclarationPaper({ declaration, couple, donor, signer, hospitalN
   const sampleId = data.sampleId || (declaration.declarationId !== "PREVIEW" ? declaration.declarationId : "") || vials[0] || "";
   const hospital = data.hospitalName || hospitalName || declaration.hospitalId || "—";
   const centre = data.centreName || centreName || "";
-  const wife = couple?.wife?.name || data.patientName || "—";
+  // Saved declarations carry the couple's names and masked IDs; the live case is the fallback.
+  const wifeRecord = data.wife?.name || data.wife?.idNumber ? data.wife : couple?.wife;
+  const husbandRecord = data.husband?.name || data.husband?.idNumber ? data.husband : couple?.husband;
+  const wife = wifeRecord?.name || data.patientName || "—";
 
   return (
     <article className="declaration-paper declaration-report">
@@ -97,9 +100,9 @@ export function DeclarationPaper({ declaration, couple, donor, signer, hospitalN
             <tr>
               <td>1</td>
               <td className="declaration-report-patient">
-                {wife}<br />W/O<br />{couple?.husband?.name || "—"}
-                <span className="declaration-report-id-proof">ADHAAR<br />WIFE:<br />{coupleAadhaar(couple?.wife)}</span>
-                <span className="declaration-report-id-proof">ADHAAR<br />HUSBAND:<br />{coupleAadhaar(couple?.husband)}</span>
+                {wife}<br />W/O<br />{husbandRecord?.name || "—"}
+                <span className="declaration-report-id-proof">ADHAAR<br />WIFE:<br />{coupleAadhaar(wifeRecord)}</span>
+                <span className="declaration-report-id-proof">ADHAAR<br />HUSBAND:<br />{coupleAadhaar(husbandRecord)}</span>
               </td>
               <td>{donorNumber}<br />{vials.length} VIAL{vials.length === 1 ? "" : "S"}</td>
               <td>{bloodLabel(data.bloodGroup || donor?.bloodGroup)}</td><td>{trait("height")}</td><td>{trait("complexion")}</td><td>{trait("eyeColour")}</td><td>{trait("hairColour")}</td><td>{trait("build")}</td><td>{donorAadhaar(data.aadhaarMasked || donor?.aadhaarMasked)}</td>
@@ -116,8 +119,17 @@ export function DeclarationPaper({ declaration, couple, donor, signer, hospitalN
         <p>● Other tests done: CBC, Random Blood Sugar, Liver &amp; Renal function tests, Semen Culture.</p>
       </div>
       <div className="row declaration-signatures declaration-report-signatures">
-        <div className="col-6">________________________<br />ART Bank Authorised Officer</div>
-        <div className="col-6 text-end"><div className="declaration-report-signature-space" />{signer?.name || ""}<br />{signer?.designation || ""}</div>
+        {signer2 ? (
+          <>
+            <div className="col-6"><div className="declaration-report-signature-space" />________________________<br />{signer?.name || ""}<br />{signer?.designation || ""}</div>
+            <div className="col-6 text-end"><div className="declaration-report-signature-space" />________________________<br />{signer2.name || ""}<br />{signer2.designation || ""}</div>
+          </>
+        ) : (
+          <>
+            <div className="col-6">________________________<br />ART Bank Authorised Officer</div>
+            <div className="col-6 text-end"><div className="declaration-report-signature-space" />{signer?.name || ""}<br />{signer?.designation || ""}</div>
+          </>
+        )}
       </div>
     </article>
   );

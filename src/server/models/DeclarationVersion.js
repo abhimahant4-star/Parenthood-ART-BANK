@@ -17,6 +17,8 @@ const schema = new mongoose.Schema({
   vialIds: { type: [String], default: [] },
   signerId: String,
   signerSnapshot: mongoose.Schema.Types.Mixed,
+  signer2Id: String,
+  signer2Snapshot: mongoose.Schema.Types.Mixed,
   correctionRequestId: String,
   createdBy: { type: String, required: true },
   createdAt: { type: Date, default: Date.now, immutable: true }

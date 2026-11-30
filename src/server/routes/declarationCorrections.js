@@ -114,7 +114,7 @@ router.get("/declarations/:declarationId/versions", requireAuth, allowRoles("SUP
         declarationId: declaration.declarationId, version: 1, declarationType: declaration.declarationType,
         confirmations: declaration.confirmations, declarationData: declaration.declarationData || {},
         coupleId: declaration.coupleId, hospitalId: declaration.hospitalId, centreId: declaration.centreId,
-        vialIds: declaration.vialIds || [], signerId: declaration.signerId, signerSnapshot: declaration.signerSnapshot,
+        vialIds: declaration.vialIds || [], signerId: declaration.signerId, signerSnapshot: declaration.signerSnapshot, signer2Id: declaration.signer2Id, signer2Snapshot: declaration.signer2Snapshot,
         createdBy: null, createdAt: declaration.createdAt, legacy: true
       }], pagination: { skip: 0, limit, total: 1, hasMore: false } });
     }

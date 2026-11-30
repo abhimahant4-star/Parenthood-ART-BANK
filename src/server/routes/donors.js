@@ -179,6 +179,24 @@ router.get("/possible-duplicates", requireAuth, allowRoles("SUPER_ADMIN", "ART_B
   }
 });
 
+// Donors are registered without a name, so registration checks the Aadhaar number instead.
+// POST keeps the Aadhaar number out of URLs and logs; only its hash is compared.
+router.post("/possible-duplicates", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF"), async (req, res) => {
+  const aadhaar = String(req.body?.aadhaar || "");
+  if (!/^\d{12}$/.test(aadhaar)) return res.status(400).json({ success: false, message: "Aadhaar must contain exactly 12 digits", errorCode: "INVALID_DUPLICATE_LOOKUP" });
+  try {
+    const filter = { aadhaarHash: crypto.createHash("sha256").update(aadhaar).digest("hex") };
+    const [donors, matches] = await Promise.all([
+      Donor.find(filter).select("donorId uhid manualDonorId name dob bloodGroup").sort({ createdAt: -1, _id: -1 }).limit(20).lean(),
+      Donor.countDocuments(filter)
+    ]);
+    return res.json({ success: true, data: { matches, donors, truncated: matches > donors.length } });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ success: false, message: "Failed to check possible duplicate donors", errorCode: "DONOR_DUPLICATE_CHECK_ERROR" });
+  }
+});
+
 // GET DONOR BY ID
 // =====================================================
 
@@ -232,103 +250,132 @@ router.get("/uhid/:uhid", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN
   }
 });
 
+const DONOR_TRAITS = { complexion: ["Fair", "Wheatish"], eyeColour: ["Black", "Brown"], hairColour: ["Black", "Brown"], build: ["Slim", "Moderate"] };
+const donorError = (status, message, errorCode) => ({ error: { status, message, errorCode } });
+
+// Shared by single registration and Super Admin bulk import: the same rules for both.
+async function validateNewDonor(body) {
+  const dob = new Date(body.dob);
+  if (!body.dob || Number.isNaN(dob.getTime()) || dob > new Date()) return donorError(400, "Date of birth must be a valid date in the past", "INVALID_DOB");
+  if (ageOn(dob) < 21 || ageOn(dob) > 55) return donorError(400, "Donor age must be between 21 and 55 years", "DONOR_AGE_INELIGIBLE");
+  const { aadhaar, name, manualDonorId, unitNumber, maritalStatus, bloodGroup, status, height, complexion, eyeColour, hairColour, build } = body;
+  if (!String(manualDonorId || "").trim() || !["MARRIED", "UNMARRIED"].includes(maritalStatus) || !String(bloodGroup || "").trim()) {
+    return donorError(400, "Manual donor ID, marital status and blood group are required", "REQUIRED_DONOR_FIELDS");
+  }
+  if (status !== undefined && status !== "" && !DONOR_STATUSES.includes(status)) return donorError(400, "Donor status must be Active, Inactive or Retired", "INVALID_DONOR_STATUS");
+  if (!/^\d{12}$/.test(String(aadhaar || ""))) return donorError(400, "Aadhaar must contain exactly 12 digits", "INVALID_AADHAAR");
+  for (const [field, allowed] of Object.entries(DONOR_TRAITS)) {
+    const value = body[field];
+    if (value !== undefined && value !== null && value !== "" && (typeof value !== "string" || !allowed.includes(value))) {
+      return donorError(400, `Invalid ${field} value`, "INVALID_DONOR_TRAIT");
+    }
+  }
+  if (height !== undefined && height !== null && height !== "") {
+    const existingHeights = await Donor.distinct("height", { height: { $type: "string", $ne: "" } });
+    const normalizedHeight = String(height).trim();
+    if (!isFeetInchesHeight(normalizedHeight) && !existingHeights.includes(normalizedHeight)) {
+      return donorError(400, "Height must use feet.inches notation (for example, 5.8 ft) or match an existing historical donor value", "INVALID_HEIGHT");
+    }
+  }
+  const normalizedManualId = String(manualDonorId).trim();
+  const normalizedUnitNumber = String(unitNumber || "").trim().toUpperCase();
+  if (normalizedManualId.length > 50) return donorError(400, "Manual donor ID must be 50 characters or fewer", "INVALID_MANUAL_DONOR_ID");
+  if (normalizedUnitNumber.length > 30) return donorError(400, "Unit Number must be 30 characters or fewer", "INVALID_UNIT_NUMBER");
+  if (await Donor.exists({ manualDonorId: normalizedManualId })) return donorError(409, "Manual donor ID already exists", "MANUAL_DONOR_ID_EXISTS");
+  if (normalizedUnitNumber && await Donor.exists({ unitNumber: normalizedUnitNumber })) return donorError(409, "Unit Number already exists", "UNIT_NUMBER_EXISTS");
+  return { values: {
+    manualDonorId: normalizedManualId, ...(normalizedUnitNumber ? { unitNumber: normalizedUnitNumber } : {}),
+    name: String(name || "").trim().slice(0, 160), aadhaar: String(aadhaar),
+    dob, maritalStatus, bloodGroup: String(bloodGroup).trim(), status: status || "Active",
+    height: typeof height === "string" ? height.trim() : height, complexion, eyeColour, hairColour, build
+  } };
+}
+
+async function createDonorRecord({ aadhaar, ...values }, req, auditMetadata = {}) {
+  let donorId = `DON-${crypto.randomUUID()}`;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const uhid = makeUhid();
+    try {
+      return await withTransaction(async session => {
+        const [created] = await Donor.create([{
+          donorId, uhid, ...values,
+          aadhaarHash: crypto.createHash("sha256").update(aadhaar).digest("hex"),
+          aadhaarMasked: `${aadhaar.slice(0, 2)}••••••••${aadhaar.slice(-2)}`
+        }], { session });
+        await recordOperationalEvent({
+          actorId: String(req.user.id), role: req.user.role, event: "DONOR_CREATED", entityId: donorId,
+          metadata: { status: created.status, ...auditMetadata }, ip: req.ip, session
+        });
+        return created;
+      });
+    } catch (error) {
+      if (error?.code === 11000 && error?.keyPattern?.donorId) donorId = `DON-${crypto.randomUUID()}`;
+      if (error?.code !== 11000 || attempt === 4) throw error;
+    }
+  }
+  throw new Error("Could not allocate a donor ID");
+}
+
+const duplicateKeyError = error => (error?.code === 11000 && error?.keyPattern?.manualDonorId
+  ? donorError(409, "Manual donor ID already exists", "MANUAL_DONOR_ID_EXISTS")
+  : error?.code === 11000 && error?.keyPattern?.unitNumber ? donorError(409, "Unit Number already exists", "UNIT_NUMBER_EXISTS") : null);
+
 router.post(
   "/",
   requireAuth,
   allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF"),
   async (req, res) => {
     try {
-      const dob = new Date(req.body.dob);
-      if (!req.body.dob || Number.isNaN(dob.getTime()) || dob > new Date()) {
-        return res.status(400).json({ success: false, message: "Date of birth must be a valid date in the past", errorCode: "INVALID_DOB" });
-      }
-      if (ageOn(dob) < 21 || ageOn(dob) > 55) {
-        return res.status(400).json({ success: false, message: "Donor age must be between 21 and 55 years", errorCode: "DONOR_AGE_INELIGIBLE" });
-      }
-      const { aadhaar, name, manualDonorId, unitNumber, maritalStatus, bloodGroup, status, height, complexion, eyeColour, hairColour, build } = req.body;
-      if (!String(name || "").trim() || !String(manualDonorId || "").trim() || !["MARRIED", "UNMARRIED"].includes(maritalStatus) || !String(bloodGroup || "").trim()) {
-        return res.status(400).json({ success: false, message: "Name, manual donor ID, marital status and blood group are required", errorCode: "REQUIRED_DONOR_FIELDS" });
-      }
-      if (status !== undefined && status !== "" && !DONOR_STATUSES.includes(status)) {
-        return res.status(400).json({ success: false, message: "Donor status must be Active, Inactive or Retired", errorCode: "INVALID_DONOR_STATUS" });
-      }
-      if (!/^\d{12}$/.test(String(aadhaar || ""))) {
-        return res.status(400).json({ success: false, message: "Aadhaar must contain exactly 12 digits", errorCode: "INVALID_AADHAAR" });
-      }
-      const allowedTraits = { complexion: ["Fair", "Wheatish"], eyeColour: ["Black", "Brown"], hairColour: ["Black", "Brown"], build: ["Slim", "Moderate"] };
-      for (const [field, allowed] of Object.entries(allowedTraits)) {
-        const value = req.body[field];
-        if (value !== undefined && value !== null && value !== "" && (typeof value !== "string" || !allowed.includes(value))) {
-          return res.status(400).json({ success: false, message: `Invalid ${field} value`, errorCode: "INVALID_DONOR_TRAIT" });
-        }
-      }
-      if (height !== undefined && height !== null && height !== "") {
-        const existingHeights = await Donor.distinct("height", { height: { $type: "string", $ne: "" } });
-        const normalizedHeight = String(height).trim();
-        if (!isFeetInchesHeight(normalizedHeight) && !existingHeights.includes(normalizedHeight)) {
-          return res.status(400).json({ success: false, message: "Height must use feet.inches notation (for example, 5.8 ft) or match an existing historical donor value", errorCode: "INVALID_HEIGHT" });
-        }
-      }
-      const normalizedManualId = String(manualDonorId).trim();
-      const normalizedUnitNumber = String(unitNumber || "").trim().toUpperCase();
-      if (normalizedManualId.length > 50) {
-        return res.status(400).json({ success: false, message: "Manual donor ID must be 50 characters or fewer", errorCode: "INVALID_MANUAL_DONOR_ID" });
-      }
-      if (normalizedUnitNumber.length > 30) {
-        return res.status(400).json({ success: false, message: "Unit Number must be 30 characters or fewer", errorCode: "INVALID_UNIT_NUMBER" });
-      }
-      if (await Donor.exists({ manualDonorId: normalizedManualId })) {
-        return res.status(409).json({ success: false, message: "Manual donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
-      }
-      if (normalizedUnitNumber && await Donor.exists({ unitNumber: normalizedUnitNumber })) {
-        return res.status(409).json({ success: false, message: "Unit Number already exists", errorCode: "UNIT_NUMBER_EXISTS" });
-      }
-
-      let donor;
-      let donorId = `DON-${crypto.randomUUID()}`;
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const uhid = makeUhid();
-        try {
-          donor = await withTransaction(async session => {
-            const [created] = await Donor.create([{
-              donorId, uhid, manualDonorId: normalizedManualId, ...(normalizedUnitNumber ? { unitNumber: normalizedUnitNumber } : {}),
-              name: String(name).trim(), aadhaarHash: crypto.createHash("sha256").update(String(aadhaar)).digest("hex"),
-              aadhaarMasked: `${String(aadhaar).slice(0, 2)}••••••••${String(aadhaar).slice(-2)}`,
-              dob, maritalStatus, bloodGroup: String(bloodGroup).trim(), status: status || "Active",
-              height: typeof height === "string" ? height.trim() : height, complexion, eyeColour, hairColour, build
-            }], { session });
-            await recordOperationalEvent({
-              actorId: String(req.user.id), role: req.user.role, event: "DONOR_CREATED", entityId: donorId,
-              metadata: { status: created.status }, ip: req.ip, session
-            });
-            return created;
-          });
-          break;
-        } catch (error) {
-          if (error?.code === 11000 && error?.keyPattern?.donorId) donorId = `DON-${crypto.randomUUID()}`;
-          if (error?.code !== 11000 || attempt === 4) throw error;
-        }
-      }
-
-      res.status(201).json({
-        success: true,
-        message: "Donor created",
-        data: { ...donor.toObject(), aadhaarHash: undefined }
-      });
-
+      const checked = await validateNewDonor(req.body || {});
+      if (checked.error) return res.status(checked.error.status).json({ success: false, message: checked.error.message, errorCode: checked.error.errorCode });
+      const donor = await createDonorRecord(checked.values, req);
+      res.status(201).json({ success: true, message: "Donor created", data: { ...donor.toObject(), aadhaarHash: undefined } });
     } catch (error) {
-      if (error?.code === 11000 && error?.keyPattern?.manualDonorId) {
-        return res.status(409).json({ success: false, message: "Manual donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
-      }
-      if (error?.code === 11000 && error?.keyPattern?.unitNumber) {
-        return res.status(409).json({ success: false, message: "Unit Number already exists", errorCode: "UNIT_NUMBER_EXISTS" });
-      }
+      const duplicate = duplicateKeyError(error);
+      if (duplicate) return res.status(duplicate.error.status).json({ success: false, message: duplicate.error.message, errorCode: duplicate.error.errorCode });
       console.error(error);
-
       res.status(500).json({ success: false, message: "Failed to create donor", errorCode: "DONOR_CREATE_ERROR" });
     }
   }
 );
+
+// ---------- Super Admin bulk import from Excel / CSV ----------
+// The browser reads the spreadsheet and sends each row as { header: cell }. Headers are matched loosely
+// ("Aadhar No", "AADHAAR", "aadhaar_number" all work) and values are tidied before the normal checks run.
+const { MAX_IMPORT_ROWS, normalizeImportRow } = require("../services/donorImportService");
+
+router.post("/bulk-import", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+  if (!rows || !rows.length) return res.status(400).json({ success: false, message: "The file has no donor rows", errorCode: "IMPORT_EMPTY" });
+  if (rows.length > MAX_IMPORT_ROWS) return res.status(400).json({ success: false, message: `Import at most ${MAX_IMPORT_ROWS} donors at a time`, errorCode: "IMPORT_TOO_LARGE" });
+  const dryRun = req.body?.dryRun === true;
+  const results = [];
+  const seenManual = new Set(), seenAadhaar = new Set();
+  for (const [index, raw] of rows.entries()) {
+    const rowNumber = index + 2; // row 1 is the header row
+    const values = normalizeImportRow(raw);
+    const fail = message => results.push({ row: rowNumber, manualDonorId: values.manualDonorId, ok: false, message });
+    try {
+      if (seenManual.has(values.manualDonorId.toUpperCase())) { fail("Manual donor ID appears twice in this file"); continue; }
+      if (values.aadhaar && seenAadhaar.has(values.aadhaar)) { fail("Aadhaar number appears twice in this file"); continue; }
+      const checked = await validateNewDonor(values);
+      if (checked.error) { fail(checked.error.message); continue; }
+      if (await Donor.exists({ aadhaarHash: crypto.createHash("sha256").update(values.aadhaar).digest("hex") })) { fail("A donor with this Aadhaar number is already registered"); continue; }
+      seenManual.add(values.manualDonorId.toUpperCase());
+      seenAadhaar.add(values.aadhaar);
+      if (dryRun) { results.push({ row: rowNumber, manualDonorId: values.manualDonorId, ok: true, message: "Ready to import" }); continue; }
+      const donor = await createDonorRecord(checked.values, req, { source: "BULK_IMPORT" });
+      results.push({ row: rowNumber, manualDonorId: donor.manualDonorId, uhid: donor.uhid, ok: true, message: "Imported" });
+    } catch (error) {
+      const duplicate = duplicateKeyError(error);
+      if (!duplicate) console.error("Bulk donor import row failed", { row: rowNumber, errorName: error?.name });
+      fail(duplicate ? duplicate.error.message : "Could not save this row");
+    }
+  }
+  const imported = results.filter(item => item.ok).length;
+  res.status(dryRun ? 200 : 201).json({ success: true, data: { dryRun, total: rows.length, ok: imported, failed: rows.length - imported, results } });
+});
+
 
 // Super Admin: edit a donor's details. Blood group can change only before any batch exists,
 // because batch and vial IDs start with it. A new Aadhaar number is hashed and masked like at registration.
@@ -340,7 +387,7 @@ router.put("/:donorId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res)
     const fail = (message, errorCode) => res.status(400).json({ success: false, message, errorCode });
 
     if (body.name !== undefined) {
-      if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 160) return fail("Enter the donor's full legal name", "REQUIRED_DONOR_FIELDS");
+      if (typeof body.name !== "string" || body.name.trim().length > 160) return fail("Donor name must be 160 characters or fewer", "INVALID_DONOR_NAME");
       donor.name = body.name.trim();
     }
     if (body.manualDonorId !== undefined) {

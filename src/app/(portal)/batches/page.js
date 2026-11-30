@@ -88,7 +88,7 @@ function NewBatchModal({ onClose, onSaved }) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(collectionAt) || collectionAt > now) return setError("Enter a valid collection date that is today or earlier.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(batchDate) || batchDate > now) return setError("Enter a valid batch date that is today or earlier.");
     if (collectionAt > batchDate) return setError("Collection date cannot be later than the batch date.");
-    if (!Number.isInteger(count) || count < 1 || count > 5) return setError("Vial count must be from 1 to 5.");
+    if (!Number.isInteger(count) || count < 1 || count > 2) return setError("Vial count must be 1 or 2.");
     if (minimumDate && collectionAt < minimumDate) return setError(`This donor's next collection date is ${minimumDate} or later.`);
     setSaving(true);
     try {
@@ -126,7 +126,7 @@ function NewBatchModal({ onClose, onSaved }) {
         </div>
         <Field {...fieldProps} label="Batch Date (Today / Selected)" name="batchDate" type="date" required max={today} onValue={onBatchDate} />
         <Field {...fieldProps} label="Collection Date (6 Mo. Prior)" name="collectionAt" type="date" required max={today} min={minimumDate || undefined} />
-        <Field {...fieldProps} label="Vial count (1–5)" name="vialCount" type="number" required min={1} max={5} step={1} />
+        <Field {...fieldProps} label="Vial count" name="vialCount" required choices={[{ value: "", label: "Select 1 or 2" }, { value: "1", label: "1 vial" }, { value: "2", label: "2 vials" }]} />
         <div className="col-md-6"><label className="form-label" htmlFor="batchBlood">Donor blood group</label><input className="form-control" id="batchBlood" readOnly required placeholder="Select a donor first" value={donor?.bloodGroup || ""} /></div>
         <Field {...fieldProps} label="Karyotype / stock classification" name="stockClassification" required choices={[{ value: "NORMAL_STOCK", label: "Normal stock" }, { value: "KARYOTYPE_TESTED", label: "Karyotype tested" }]} />
         <div className="col-12">

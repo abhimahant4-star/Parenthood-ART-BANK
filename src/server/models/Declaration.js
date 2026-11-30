@@ -69,6 +69,9 @@ const schema = new mongoose.Schema(
     vialIds: [String],
     signerId: String,
     signerSnapshot: mongoose.Schema.Types.Mixed,
+    // Second authorised signatory (a second doctor); older declarations have only one.
+    signer2Id: String,
+    signer2Snapshot: mongoose.Schema.Types.Mixed,
 
     status: {
       type: String,

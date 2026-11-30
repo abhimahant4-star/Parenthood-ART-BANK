@@ -151,10 +151,10 @@ function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
           <input id="bankDonorSearch" className="form-control" type="search" placeholder="Search donor number, UHID or name" value={search} onChange={event => setSearch(event.target.value)} />
           <select className="form-select mt-2" aria-label="Available donor" required value={donorId} onChange={event => chooseDonor(event.target.value)}>
             <option value="">Select a donor</option>
-            {matching.map(item => <option key={item.donorId} value={item.donorId}>{item.manualDonorId || item.uhid || item.donorId} · {item.name} · {item.availableVialCount} available</option>)}
+            {matching.map(item => <option key={item.donorId} value={item.donorId}>{[item.manualDonorId || item.uhid || item.donorId, item.name, `${item.availableVialCount} available`].filter(Boolean).join(" · ")}</option>)}
           </select>
           <div className="small text-secondary mt-2">
-            {donor ? `${donor.name} · Donor No. ${donor.manualDonorId || donor.uhid || donor.donorId} · ${donor.height || "Height not recorded"} · ${donor.complexion || "Complexion not recorded"} · ${donor.eyeColour || "Eye colour not recorded"} · ${donor.hairColour || "Hair colour not recorded"} · ${donor.build || "Build not recorded"}` : "Select a donor to load available blood group and donor details."}
+            {donor ? `${donor.name ? `${donor.name} · ` : ""}Donor No. ${donor.manualDonorId || donor.uhid || donor.donorId} · ${donor.height || "Height not recorded"} · ${donor.complexion || "Complexion not recorded"} · ${donor.eyeColour || "Eye colour not recorded"} · ${donor.hairColour || "Hair colour not recorded"} · ${donor.build || "Build not recorded"}` : "Select a donor to load available blood group and donor details."}
           </div>
         </div>
         <div className="col-md-6">

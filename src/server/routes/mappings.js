@@ -8,6 +8,24 @@ const { minimizeCoupleIdentity } = require("../services/privacyService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
 const { publicErrorMessage } = require("../services/errorResponseService");
 const { minimizeHospitalVial } = require("../services/hospitalDataPrivacy");
+const Donor = require("../models/Donor");
+
+const escapeRegex = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// One donor goes to one couple case: a donor already mapped to another case cannot be
+// mapped again, and a case already holding another donor's vials cannot take this donor.
+async function assertDonorMappableToCouple(donorId, couple, session) {
+  const donorVialIds = await Vial.distinct("vialId", { donorId }).session(session);
+  const otherCouple = await Couple.findOne({ coupleId: { $ne: couple.coupleId }, mappedVialIds: { $in: donorVialIds } }).select("coupleId hospitalId centreId").session(session).lean();
+  if (otherCouple) {
+    const sameScope = otherCouple.hospitalId === couple.hospitalId && otherCouple.centreId === couple.centreId;
+    throw new RouteError(409, sameScope ? `This donor is already mapped to couple case ${otherCouple.coupleId}` : "This donor is already mapped to another couple case", "DONOR_ALREADY_MAPPED");
+  }
+  const existing = couple.mappedVialIds || [];
+  if (existing.length && await Vial.exists({ vialId: { $in: existing }, donorId: { $ne: donorId } }).session(session)) {
+    throw new RouteError(409, "This couple case already has vials from a different donor", "COUPLE_HAS_OTHER_DONOR");
+  }
+}
 
 
 // =====================================================
@@ -56,6 +74,7 @@ router.post(
         }
         const alreadyMapped = await Couple.findOne({ mappedVialIds: vialId }).session(session);
         if (alreadyMapped) throw new RouteError(409, "Vial is already mapped to another couple", "VIAL_ALREADY_MAPPED");
+        await assertDonorMappableToCouple(currentVial.donorId, currentCouple, session);
 
         const coupleClaim = await Couple.updateOne(
           { _id: currentCouple._id, mappedVialIds: { $ne: vialId } },
@@ -108,6 +127,60 @@ router.post(
     }
   }
 );
+
+
+// =====================================================
+// MAP A DONOR TO A COUPLE
+// POST /api/mappings/donor  { coupleId, donor }  (donor = manual Donor ID or UHID)
+// Maps every unused vial of that donor in this hospital's stock to the couple at once.
+// =====================================================
+router.post("/donor", requireAuth, allowRoles("HOSPITAL_USER"), async (req, res) => {
+  try {
+    if (!req.user.hospitalId || !req.user.centreId) return res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
+    const coupleId = typeof req.body?.coupleId === "string" ? req.body.coupleId.trim() : "";
+    const donorKey = typeof req.body?.donor === "string" ? req.body.donor.trim().slice(0, 60) : "";
+    if (!coupleId || !donorKey) return res.status(400).json({ success: false, message: "coupleId and donor ID are required", errorCode: "MAPPING_DATA_REQUIRED" });
+
+    const mappedAt = new Date();
+    const result = await withTransaction(async session => {
+      const couple = await Couple.findOne({ coupleId, hospitalId: req.user.hospitalId, centreId: req.user.centreId }).session(session);
+      if (!couple) throw new RouteError(404, "Couple not found", "COUPLE_NOT_FOUND");
+      const exact = new RegExp(`^${escapeRegex(donorKey)}$`, "i");
+      const donors = await Donor.find({ $or: [{ manualDonorId: exact }, { uhid: exact }] }).select("donorId manualDonorId uhid").limit(2).session(session).lean();
+      if (donors.length !== 1) throw new RouteError(404, "No donor with this Donor ID or UHID", "DONOR_NOT_FOUND");
+      const donor = donors[0];
+
+      const vials = await Vial.find({ donorId: donor.donorId, hospitalId: req.user.hospitalId, centreId: req.user.centreId, status: "UNUSED_AT_HOSPITAL" }).select("vialId").session(session).lean();
+      if (!vials.length) throw new RouteError(400, "This donor has no unused vials in your stock", "NO_UNUSED_DONOR_VIALS");
+      await assertDonorMappableToCouple(donor.donorId, couple, session);
+
+      const vialIds = vials.map(vial => vial.vialId);
+      const vialClaim = await Vial.updateMany(
+        { vialId: { $in: vialIds }, status: "UNUSED_AT_HOSPITAL", hospitalId: req.user.hospitalId, centreId: req.user.centreId },
+        [{ $set: { status: "MAPPED_USED", statusHistory: { $concatArrays: [
+          { $cond: [{ $isArray: "$statusHistory" }, "$statusHistory", []] },
+          [{ status: "MAPPED_USED", at: mappedAt, by: req.user.username, coupleId: couple.coupleId }]
+        ] } } }],
+        { session }
+      );
+      if (vialClaim.modifiedCount !== vialIds.length) throw new RouteError(409, "Some of this donor's vials changed while mapping. Reload and try again.", "VIAL_NOT_MAPPABLE");
+      await Couple.updateOne({ _id: couple._id }, { $addToSet: { mappedVialIds: { $each: vialIds } }, $set: { status: "ACTIVE" } }, { session });
+      for (const vialId of vialIds) {
+        await recordOperationalEvent({
+          actorId: String(req.user.id), role: req.user.role, event: "VIAL_MAPPED", entityId: vialId,
+          metadata: { status: "MAPPED_USED", coupleId: couple.coupleId, hospitalId: couple.hospitalId, centreId: couple.centreId, byDonor: true }, ip: req.ip, session
+        });
+      }
+      return { coupleId: couple.coupleId, vialIds, donorManualId: donor.manualDonorId || "", donorUhid: donor.uhid || "" };
+    });
+
+    return res.status(201).json({ success: true, message: `${result.vialIds.length} vial${result.vialIds.length === 1 ? "" : "s"} mapped to couple ${result.coupleId}`, data: result });
+  } catch (e) {
+    if (e instanceof RouteError) return sendRouteError(res, e, { message: "Mapping failed", errorCode: "MAPPING_ERROR" });
+    console.error(e);
+    return res.status(500).json({ success: false, message: publicErrorMessage(e, "Mapping failed"), errorCode: "MAPPING_ERROR" });
+  }
+});
 
 
 // =====================================================

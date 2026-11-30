@@ -13,6 +13,7 @@ const { recordOperationalEvent } = require("../services/operationalAuditService"
 const { publicErrorMessage } = require("../services/errorResponseService");
 const Donor = require("../models/Donor");
 const asyncHandler = require("../middleware/asyncHandler");
+const { maskAadhaar } = require("../services/privacyService");
 
 async function nextDeclarationId() {
   const year = new Date().getUTCFullYear();
@@ -131,6 +132,11 @@ router.post(
         const signerId = declarationData?.signerId;
         const signer = signerId ? await AuthorizedSigner.findOne({ signerId, status: "ACTIVE" }).session(session).lean() : null;
         if (!signer) throw new RouteError(400, "Select an active authorised signatory", "ACTIVE_SIGNER_REQUIRED");
+        // Declarations are signed by two doctors.
+        const signer2Id = declarationData?.signer2Id;
+        if (!signer2Id || signer2Id === signerId) throw new RouteError(400, "Select a second, different authorised signatory", "SECOND_SIGNER_REQUIRED");
+        const signer2 = await AuthorizedSigner.findOne({ signerId: signer2Id, status: "ACTIVE" }).session(session).lean();
+        if (!signer2) throw new RouteError(400, "Select an active second authorised signatory", "SECOND_SIGNER_REQUIRED");
         const mappedVialIds = couple.mappedVialIds || [];
         const mappedVials = await Vial.find({ vialId: { $in: mappedVialIds } }).select("vialId donorId hospitalId centreId status").session(session).lean();
         if (!mappedVialIds.length || mappedVials.length !== mappedVialIds.length || mappedVials.some(v => v.hospitalId !== couple.hospitalId || v.centreId !== couple.centreId || v.status !== "MAPPED_USED") || new Set(mappedVials.map(v => v.donorId)).size !== 1) {
@@ -163,6 +169,10 @@ router.post(
             donorUhid: linkedDonor.uhid || "",
             donorName: linkedDonor.name,
             donorAge,
+            // Names and masked IDs come from the couple case, not from typed input.
+            patientName: couple.wife?.name || couple.husband?.name || "",
+            wife: { name: couple.wife?.name || "", idType: couple.wife?.idType || "", idNumber: maskAadhaar(couple.wife?.idNumber || "") },
+            husband: { name: couple.husband?.name || "", idType: couple.husband?.idType || "", idNumber: maskAadhaar(couple.husband?.idNumber || "") },
             bloodGroup: linkedDonor.bloodGroup || "",
             height: linkedDonor.height || "",
             complexion: linkedDonor.complexion || "",
@@ -174,7 +184,9 @@ router.post(
           status: "DRAFT",
           vialIds: mappedVialIds,
           signerId,
-          signerSnapshot: { signerId: signer.signerId, name: signer.name, designation: signer.designation, version: signer.version, imageOriginalName: signer.imageOriginalName }
+          signerSnapshot: { signerId: signer.signerId, name: signer.name, designation: signer.designation, version: signer.version, imageOriginalName: signer.imageOriginalName },
+          signer2Id,
+          signer2Snapshot: { signerId: signer2.signerId, name: signer2.name, designation: signer2.designation, version: signer2.version, imageOriginalName: signer2.imageOriginalName }
         }], { session });
         await recordOperationalEvent({ actorId: String(req.user.id), role: req.user.role, event: "DECLARATION_CREATED", entityId: declarationId, metadata: { status: "DRAFT", hospitalId: couple.hospitalId, centreId: couple.centreId }, ip: req.ip, session });
         return created;
@@ -315,9 +327,13 @@ router.post(
         if (current.status !== "DRAFT") throw new RouteError(400, "Only draft declarations can be submitted", "INVALID_DECLARATION_STATUS");
         const signer = await AuthorizedSigner.findOne({ signerId: current.signerId, status: "ACTIVE" }).session(session).lean();
         if (!signer) throw new RouteError(400, "The declaration's authorised signatory is inactive or missing", "ACTIVE_SIGNER_REQUIRED");
+        // Older declarations have one signatory; newer ones must still have an active second one.
+        const signer2 = current.signer2Id ? await AuthorizedSigner.findOne({ signerId: current.signer2Id, status: "ACTIVE" }).session(session).lean() : null;
+        if (current.signer2Id && !signer2) throw new RouteError(400, "The declaration's second authorised signatory is inactive or missing", "SECOND_SIGNER_REQUIRED");
         const updated = await Declaration.findOneAndUpdate({ _id: current._id, status: "DRAFT" }, {
           $set: {
             signerSnapshot: { signerId: signer.signerId, name: signer.name, designation: signer.designation, version: signer.version, imageOriginalName: signer.imageOriginalName },
+            ...(signer2 ? { signer2Snapshot: { signerId: signer2.signerId, name: signer2.name, designation: signer2.designation, version: signer2.version, imageOriginalName: signer2.imageOriginalName } } : {}),
             status: "SUBMITTED", submittedBy: req.user.username, submittedAt
           }
         }, { new: true, session, runValidators: true });

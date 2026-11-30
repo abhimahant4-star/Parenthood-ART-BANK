@@ -6,7 +6,7 @@ const Batch=require("../models/Batch");
 const asyncHandler=require("../middleware/asyncHandler");
 const {withTransaction,RouteError,sendRouteError}=require("../services/transactionService");
 const {recordOperationalEvent}=require("../services/operationalAuditService");
-const {minimizeHospitalVial}=require("../services/hospitalDataPrivacy");
+const {minimizeHospitalVial,hospitalStockVial}=require("../services/hospitalDataPrivacy");
 const {getLinkedHospitalScopes,withLinkedHospitalScope}=require("../services/linkedHospitalScopeService");
 const {flexibleIdPattern,containsPattern}=require("../utils/flexibleSearch");
 const {deleteVial,updateVial}=require("../services/recordAdminService");
@@ -58,7 +58,8 @@ router.get("/",requireAuth,allowRoles("SUPER_ADMIN","ART_BANK_ADMIN","ART_BANK_S
     const or=["HOSPITAL_USER","CHAIN_CEO"].includes(req.user.role)
       ? [{vialId:pattern},{currentLocation:textPattern}]
       : [{vialId:pattern},{batchId:pattern},{donorId:pattern},{currentLocation:textPattern}];
-    if(["SUPER_ADMIN","ART_BANK_ADMIN","ART_BANK_STAFF"].includes(req.user.role)) {
+    // Hospitals may also search their own stock by Donor ID / UHID (results stay limited to their centre).
+    if(["SUPER_ADMIN","ART_BANK_ADMIN","ART_BANK_STAFF","HOSPITAL_USER"].includes(req.user.role)) {
       const matchingDonors=await Donor.find({$or:[{uhid:pattern},{manualDonorId:pattern}]}).select("donorId").limit(500).lean();
       if(matchingDonors.length) or.push({donorId:{$in:matchingDonors.map(donor=>donor.donorId)}});
     }
@@ -75,10 +76,11 @@ router.get("/",requireAuth,allowRoles("SUPER_ADMIN","ART_BANK_ADMIN","ART_BANK_S
     Vial.countDocuments(filter)
   ]);
   const vials=await withQuarantineDates(req,rawVials);
-  const donors=["HOSPITAL_USER","CHAIN_CEO"].includes(req.user.role) ? [] : await Donor.find({donorId:{$in:[...new Set(vials.map(vial=>vial.donorId))]}}).select("donorId uhid").lean();
-  const uhidByDonorId=new Map(donors.map(donor=>[donor.donorId,donor.uhid]));
+  const donors=req.user.role==="CHAIN_CEO" ? [] : await Donor.find({donorId:{$in:[...new Set(vials.map(vial=>vial.donorId))]}}).select("donorId uhid manualDonorId").lean();
+  const donorById=new Map(donors.map(donor=>[donor.donorId,donor]));
   const data=vials.map(vial=>{
-    const record=withoutHistoryUnlessSuperAdmin(req,{...vial,donorUhid:uhidByDonorId.get(vial.donorId)||vial.donorId});
+    if(req.user.role==="HOSPITAL_USER") return hospitalStockVial(vial,donorById.get(vial.donorId));
+    const record=withoutHistoryUnlessSuperAdmin(req,{...vial,donorUhid:donorById.get(vial.donorId)?.uhid||vial.donorId,donorManualId:donorById.get(vial.donorId)?.manualDonorId||""});
     return ["HOSPITAL_USER","CHAIN_CEO"].includes(req.user.role) ? minimizeHospitalVial(record) : record;
   });
   res.json({success:true,data,pagination:{skip:parsedSkip,limit:parsedLimit,total,hasMore:parsedSkip+vials.length<total}});
@@ -94,11 +96,12 @@ router.get("/:vialId",requireAuth,allowRoles("SUPER_ADMIN","ART_BANK_ADMIN","ART
   const vial=await Vial.findOne(filter).lean();
   if(!vial)return res.status(404).json({success:false,message:"Vial not found",errorCode:"VIAL_NOT_FOUND"});
   if(req.user.role==="HOSPITAL_USER") {
-    return res.json({success:true,data:minimizeHospitalVial(vial)});
+    const stockDonor=await Donor.findOne({donorId:vial.donorId}).select("uhid manualDonorId").lean();
+    return res.json({success:true,data:hospitalStockVial(vial,stockDonor)});
   }
-  const donor=await Donor.findOne({donorId:vial.donorId}).select("uhid").lean();
+  const donor=await Donor.findOne({donorId:vial.donorId}).select("uhid manualDonorId").lean();
   const [dated]=await withQuarantineDates(req,[vial]);
-  res.json({success:true,data:withoutHistoryUnlessSuperAdmin(req,{...dated,donorUhid:donor?.uhid||vial.donorId})});
+  res.json({success:true,data:withoutHistoryUnlessSuperAdmin(req,{...dated,donorUhid:donor?.uhid||vial.donorId,donorManualId:donor?.manualDonorId||""})});
 }));
 
 router.patch("/:vialId/status",requireAuth,allowRoles("SUPER_ADMIN","ART_BANK_ADMIN"),asyncHandler(async(req,res)=>{

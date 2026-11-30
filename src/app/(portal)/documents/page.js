@@ -135,7 +135,7 @@ function DonorDocumentsModal({ onClose, onSaved }) {
           <input id="docDonorSearch" className="form-control" type="search" autoComplete="off" placeholder="Type at least 2 characters" required value={search} onChange={event => setSearch(event.target.value)} />
           <select className="form-select mt-2" aria-label="Donor" required value={donorId} onChange={event => setDonorId(event.target.value)}>
             <option value="">{donorHint}</option>
-            {(donors || []).map(donor => <option key={donor.donorId} value={donor.donorId}>{donor.manualDonorId || donor.uhid || donor.donorId} · {donor.name}</option>)}
+            {(donors || []).map(donor => <option key={donor.donorId} value={donor.donorId}>{[donor.manualDonorId || donor.uhid || donor.donorId, donor.manualDonorId && donor.uhid, donor.name].filter(Boolean).join(" · ")}</option>)}
           </select>
         </div>
         <div className="col-12">

@@ -864,6 +864,7 @@ input[type="file"].form-control::file-selector-button:hover{background:#e2ebf3}
 .nl-table .table tbody tr:hover>*{--bs-table-bg-state:rgba(248,250,252,.7);background-color:rgba(248,250,252,.7)}
 .nl-uhid{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:4px;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:700;letter-spacing:.06em;white-space:nowrap}
 .nl-uhid .bi{color:#4f46e5;font-size:11px}
+.vial-number{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 6px;border:1px solid #dbe4ee;border-radius:999px;background:#f5f8fc;color:#1e3a5f;font-weight:800;font-size:12px}
 .nl-donor-id{display:inline-flex;align-items:center;gap:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;white-space:nowrap}
 .nl-donor-id .bi{color:#f59e0b;font-size:11px}
 .nl-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#1e293b}
