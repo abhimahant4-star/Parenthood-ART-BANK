@@ -1583,7 +1583,11 @@ test("failed login audit does not persist an unverified username", async () => {
   const response = await request("/api/auth/login", bankToken, "POST", { username: submittedUsername, password: "wrong-test-password" });
   assert.equal(response.status, 401);
   assert.equal(response.body.errorCode, "INVALID_LOGIN");
-  const malformed = await request("/api/auth/login", bankToken, "POST", { username: { $ne: "" }, password: 123 });
+  // Operator injection is refused at the API edge, before the login code runs.
+  const injection = await request("/api/auth/login", bankToken, "POST", { username: { $ne: "" }, password: 123 });
+  assert.equal(injection.status, 400);
+  assert.equal(injection.body.errorCode, "UNSAFE_INPUT");
+  const malformed = await request("/api/auth/login", bankToken, "POST", { username: 123, password: 123 });
   assert.equal(malformed.status, 401);
   assert.equal(malformed.body.errorCode, "INVALID_LOGIN");
   const events = await AuditLog.find({ action: "LOGIN_FAILED", entity: "AUTH", createdAt: { $gte: requestAt } }).sort({ createdAt: 1, _id: 1 });
@@ -1596,14 +1600,14 @@ test("failed login audit does not persist an unverified username", async () => {
 test("hospital registration requires a username used as the login and hospital ID", async () => {
   const hospitalName = `Phase 1A Hospital Registration ${runId}`;
   const missingUsername = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName, password: "test-only-password"
+    hospitalName, password: "test-only-password-1"
   });
   assert.equal(missingUsername.status, 400);
   assert.equal(missingUsername.body.errorCode, "HOSPITAL_REGISTRATION_REQUIRED");
 
   const loginUsername = `hospital-login-${runId}`;
   const response = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName, username: loginUsername, password: "test-only-password"
+    hospitalName, username: loginUsername, password: "test-only-password-1"
   });
   if (response.status === 201 && response.body?.data?._id) tracked.users.push(response.body.data._id);
   assert.equal(response.status, 201);
@@ -1618,7 +1622,7 @@ test("hospital registration requires a username used as the login and hospital I
   assert.equal(savedHospital.centreName, hospitalName);
 
   const customUsernameResponse = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName: `${hospitalName} Custom Login`, username: `hospital-custom-${runId}`, password: "test-only-password"
+    hospitalName: `${hospitalName} Custom Login`, username: `hospital-custom-${runId}`, password: "test-only-password-1"
   });
   if (customUsernameResponse.status === 201 && customUsernameResponse.body?.data?._id) tracked.users.push(customUsernameResponse.body.data._id);
   assert.equal(customUsernameResponse.status, 201);
@@ -1627,19 +1631,19 @@ test("hospital registration requires a username used as the login and hospital I
   assert.equal(customUsernameResponse.body.data.centreId, `CENTRE-hospital-custom-${runId}`);
 
   const invalidUsername = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName: `${hospitalName} Invalid Login`, username: "not a valid username", password: "test-only-password"
+    hospitalName: `${hospitalName} Invalid Login`, username: "not a valid username", password: "test-only-password-1"
   });
   assert.equal(invalidUsername.status, 400);
   assert.equal(invalidUsername.body.errorCode, "INVALID_USERNAME");
 
   const duplicateUsername = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName: `${hospitalName} Duplicate Login`, username: loginUsername, password: "test-only-password"
+    hospitalName: `${hospitalName} Duplicate Login`, username: loginUsername, password: "test-only-password-1"
   });
   assert.equal(duplicateUsername.status, 409);
   assert.equal(duplicateUsername.body.errorCode, "USERNAME_EXISTS");
 
   const duplicate = await request("/api/users/hospital-registration", superAdminToken, "POST", {
-    hospitalName: hospitalName.toUpperCase(), username: `hospital-duplicate-${runId}`, password: "test-only-password"
+    hospitalName: hospitalName.toUpperCase(), username: `hospital-duplicate-${runId}`, password: "test-only-password-1"
   });
   assert.equal(duplicate.status, 409);
   assert.equal(duplicate.body.errorCode, "HOSPITAL_REGISTRATION_EXISTS");
@@ -1648,7 +1652,7 @@ test("hospital registration requires a username used as the login and hospital I
 test("user create, role/scope updates, password changes and forced logout are audited transactionally", async () => {
   const created = await request("/api/users", superAdminToken, "POST", {
     username: `phase1a-audited-user-${runId}`,
-    password: "test-only-password",
+    password: "test-only-password-1",
     name: "Phase 1A fixture user",
     role: "ART_BANK_STAFF"
   });
@@ -1658,7 +1662,7 @@ test("user create, role/scope updates, password changes and forced logout are au
   let event = await AuditLog.findOne({ entityId: userId, action: "USER_CREATED" }).lean();
   assert.ok(event);
   assert.deepEqual(event.newValues, { assignedRole: "ART_BANK_STAFF", active: true });
-  assert.equal(JSON.stringify(event).includes("test-only-password"), false);
+  assert.equal(JSON.stringify(event).includes("test-only-password-1"), false);
 
   const updated = await request(`/api/users/${encodeURIComponent(userId)}`, superAdminToken, "PUT", {
     role: "HOSPITAL_USER", hospitalId, centreId
@@ -1704,11 +1708,11 @@ test("concurrent named hospital-user creation rejects distinct names that collap
   const suffix = crypto.randomUUID();
   const requests = await Promise.all([
     request("/api/users", superAdminToken, "POST", {
-      username: `phase1a-scope-collision-a-${suffix}`, password: "test-only-password", name: "Scope fixture A", role: "HOSPITAL_USER",
+      username: `phase1a-scope-collision-a-${suffix}`, password: "test-only-password-1", name: "Scope fixture A", role: "HOSPITAL_USER",
       hospitalName: "St. Mary's Scope Clinic", centreName: "Main Centre"
     }),
     request("/api/users", superAdminToken, "POST", {
-      username: `phase1a-scope-collision-b-${suffix}`, password: "test-only-password", name: "Scope fixture B", role: "HOSPITAL_USER",
+      username: `phase1a-scope-collision-b-${suffix}`, password: "test-only-password-1", name: "Scope fixture B", role: "HOSPITAL_USER",
       hospitalName: "St Mary's Scope Clinic", centreName: "Main Centre"
     })
   ]);
@@ -1724,13 +1728,13 @@ test("concurrent named hospital-user creation rejects distinct names that collap
 test("hospital-user scope update cannot collide with another named facility", async () => {
   const suffix = crypto.randomUUID();
   const base = await request("/api/users", superAdminToken, "POST", {
-    username: `phase1a-scope-base-${suffix}`, password: "test-only-password", name: "Scope base", role: "HOSPITAL_USER",
+    username: `phase1a-scope-base-${suffix}`, password: "test-only-password-1", name: "Scope base", role: "HOSPITAL_USER",
     hospitalName: `Northside Clinic ${suffix}`, centreName: "Central Centre"
   });
   if (base.status === 201) tracked.users.push(base.body.data._id);
   assert.equal(base.status, 201);
   const target = await request("/api/users", superAdminToken, "POST", {
-    username: `phase1a-scope-target-${suffix}`, password: "test-only-password", name: "Scope target", role: "HOSPITAL_USER",
+    username: `phase1a-scope-target-${suffix}`, password: "test-only-password-1", name: "Scope target", role: "HOSPITAL_USER",
     hospitalName: `Southside Clinic ${suffix}`, centreName: "Central Centre"
   });
   if (target.status === 201) tracked.users.push(target.body.data._id);
@@ -1749,7 +1753,7 @@ test("hospital-user scope update cannot collide with another named facility", as
 test("user active fields require booleans and deactivation revokes sessions permanently", async () => {
   const invalidCreate = await request("/api/users", superAdminToken, "POST", {
     username: `phase1a-invalid-active-${runId}`,
-    password: "test-only-password",
+    password: "test-only-password-1",
     name: "Invalid active fixture",
     role: "ART_BANK_STAFF",
     active: "false"

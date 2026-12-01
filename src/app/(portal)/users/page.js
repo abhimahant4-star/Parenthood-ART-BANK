@@ -57,7 +57,7 @@ function HospitalRegistrationModal({ ceos, onClose, onDone }) {
       <form id="hospitalRegistrationForm" className="row g-3" onSubmit={submit}>
         <Field {...fieldProps} label="Hospital name" name="hospitalName" maxLength={160} required />
         <Field {...fieldProps} label="Username / Hospital ID (Login ID)" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}" title="Use 3-64 letters, numbers, dots, underscores or hyphens; start with a letter or number." required />
-        <Field {...fieldProps} label="Password" name="password" type="password" autoComplete="new-password" required />
+        <Field {...fieldProps} label="Password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128} hint="At least 10 characters, with a letter and a number, not containing the username." />
         <Field {...fieldProps} label="Connect to a CEO account?" name="ceo" required hint="When connected, only the selected CEO can view this hospital's name, stock, orders and dispatch status. Patient, couple and declaration details remain private." choices={[{ value: "", label: "Choose whether to connect" }, { value: "NONE", label: "Do not connect to a CEO" }, ...ceos.map(ceo => ({ value: ceo._id, label: `${ceo.name || ceo.username} (${ceo.username})` }))]} />
       </form>
       <p className="small text-secondary mt-3">The username is also the hospital&apos;s Login ID and Hospital ID. Centre ID is generated from the username (CENTRE-&lt;username&gt;). Duplicate usernames and hospital names are rejected.</p>
@@ -121,7 +121,7 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
       <form id="userForm" className="row g-3" onSubmit={submit}>
         <Field {...fieldProps} label="Full name" name="name" required />
         <Field {...fieldProps} label="Username" name="username" required disabled={editing} />
-        {!editing && <Field {...fieldProps} label="Temporary password" name="password" type="password" required autoComplete="new-password" />}
+        {!editing && <Field {...fieldProps} label="Temporary password" name="password" type="password" required autoComplete="new-password" minLength={10} maxLength={128} hint="At least 10 characters, with a letter and a number, not containing the username." />}
         <Field {...fieldProps} label="Role" name="role" required disabled={editing} choices={[{ value: "", label: "Select role" }, ...roles]} />
         <div className="col-md-6">
           <label className="form-label" htmlFor="userHospital">Full hospital name</label>

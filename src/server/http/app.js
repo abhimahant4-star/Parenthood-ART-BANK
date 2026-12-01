@@ -6,6 +6,7 @@ const mongoose = require("mongoose");
 const qs = require("qs");
 const { ApiResponse } = require("./response");
 const { connectDatabase } = require("./database");
+const { assertSafeRequestInput } = require("./inputSafety");
 
 const JSON_BODY_LIMIT = 2 * 1024 * 1024;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -172,6 +173,8 @@ async function processRequest(req, res) {
   if (res.headersSent || res.writableEnded) return undefined;
 
   await parseBody(req);
+  // Refuse MongoDB operators ($ne, $gt, $where…) and prototype keys in any query string or JSON body.
+  assertSafeRequestInput(req);
 
   const message = { success: false, message: "Too many requests, please try again later", errorCode: "RATE_LIMITED" };
   if (isRateLimited(`all:${req.ip}`, 300, res)) return res.status(429).json(message);

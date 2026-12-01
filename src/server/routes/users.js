@@ -1,5 +1,6 @@
 const router = require("../http/router").Router();
 const bcrypt = require("bcryptjs");
+const { passwordProblem } = require("../services/passwordPolicy");
 const mongoose = require("mongoose");
 
 const User = require("../models/User");
@@ -92,6 +93,8 @@ router.post("/hospital-registration", requireAuth, allowRoles("SUPER_ADMIN"), as
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(username)) {
     return res.status(400).json({ success: false, message: "Username must be 3-64 letters, numbers, dots, underscores or hyphens, and start with a letter or number", errorCode: "INVALID_USERNAME" });
   }
+  const weakHospitalPassword = passwordProblem(password, username);
+  if (weakHospitalPassword) return res.status(400).json({ success: false, message: weakHospitalPassword, errorCode: "WEAK_PASSWORD" });
   try {
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await withTransaction(async session => {
@@ -206,6 +209,8 @@ router.post(
           errorCode: "REQUIRED_FIELDS"
         });
       }
+      const weakPassword = passwordProblem(password, username);
+      if (weakPassword) return res.status(400).json({ success: false, message: weakPassword, errorCode: "WEAK_PASSWORD" });
 
       const passwordHash = await bcrypt.hash(password, 12);
       const userId = new mongoose.Types.ObjectId();
@@ -439,6 +444,9 @@ router.put(
           errorCode: "PASSWORD_REQUIRED"
         });
       }
+      const target = await User.findById(req.params.id).select("username").lean().catch(() => null);
+      const weakReset = passwordProblem(password, target?.username);
+      if (weakReset) return res.status(400).json({ success: false, message: weakReset, errorCode: "WEAK_PASSWORD" });
 
       const passwordHash = await bcrypt.hash(password, 12);
       const updated = await withTransaction(async session => {

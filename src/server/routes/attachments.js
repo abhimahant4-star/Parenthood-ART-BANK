@@ -11,6 +11,7 @@ const Batch = require("../models/Batch");
 const Donor = require("../models/Donor");
 const Vial = require("../models/Vial");
 const DocumentType = require("../models/DocumentType");
+const { unsafeKeyIn } = require("../http/inputSafety");
 const { withTransaction, RouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
 const { applyStaffAttachmentScope, applyHospitalAttachmentVisibility, applyAttachmentQueryFilters } = require("../services/attachmentPrivacyService");
@@ -89,6 +90,13 @@ router.post("/", requireAuth, allowRoles(...ALL_ROLES), (req, res, next) => {
     let metadata;
     try { metadata = JSON.parse(req.body.metadata || "{}"); }
     catch { return res.status(400).json({ success: false, message: "Attachment metadata must be valid JSON", errorCode: "INVALID_ATTACHMENT_METADATA" }); }
+    // Metadata arrives inside the upload, so it gets the same operator / type checks as JSON bodies.
+    const textFields = ["hospitalId", "centreId", "relatedId", "category", "label"];
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || unsafeKeyIn(metadata)
+        || textFields.some(field => metadata[field] !== undefined && typeof metadata[field] !== "string")
+        || (metadata.fileLabels !== undefined && (!Array.isArray(metadata.fileLabels) || metadata.fileLabels.some(item => typeof item !== "string")))) {
+      return res.status(400).json({ success: false, message: "Attachment details are not valid", errorCode: "INVALID_ATTACHMENT_METADATA" });
+    }
     let { hospitalId, centreId, relatedId = "", category, label, fileLabels = [] } = metadata;
     if (!category || !label || !req.files?.length || (category !== "DONOR_DOCUMENT" && (!hospitalId || !centreId))) {
       return res.status(400).json({ success: false, message: "Hospital, centre, category, package label and at least one file are required", errorCode: "ATTACHMENT_DATA_REQUIRED" });
