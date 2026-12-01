@@ -93,3 +93,19 @@ export const VIAL_STATUS_TONES = {
   UNUSED_AT_HOSPITAL: "yellow", RETURNED_BEFORE_MAPPING: "blue", MAPPED_USED: "green", BLOCKED: "red",
   RECALLED: "red", DISCARDED: "red", EXPIRED: "red"
 };
+
+// Vial IDs are internal only and never shown. A vial is shown by its donor / batch and its
+// number inside the batch (1 or 2), read from the end of the internal ID: ABP103-2 -> 2, ...-V01 -> 1.
+export const vialNumber = vial => {
+  const match = String(vial?.vialId ?? vial ?? "").match(/(\d+)$/);
+  return match ? String(Number(match[1])) : "";
+};
+export const vialLabel = vial => {
+  const number = vialNumber(vial);
+  const owner = vial?.donorManualId || vial?.donorUhid || vial?.batchId || "";
+  return [owner, number ? `Vial ${number}` : "Vial"].filter(Boolean).join(" · ");
+};
+export const vialCount = ids => {
+  const count = Array.isArray(ids) ? ids.length : 0;
+  return `${count} vial${count === 1 ? "" : "s"}`;
+};

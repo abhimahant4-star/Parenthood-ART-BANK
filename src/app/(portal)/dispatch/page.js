@@ -58,35 +58,6 @@ function OrderId({ id }) {
   );
 }
 
-function RequestStockModal({ user, onClose, onSaved }) {
-  const [form, setForm] = useState({ bloodGroup: "", quantity: "", purpose: "" });
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const submit = async event => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      await apiRequest("/orders", { method: "POST", body: { hospitalId: user.hospitalId, centreId: user.centreId, items: [{ bloodGroup: normalizeBloodGroup(form.bloodGroup), quantity: Number(form.quantity) }], purpose: form.purpose } });
-      onSaved();
-    } catch (saveError) { setError(saveError.message); setSaving(false); }
-  };
-  return (
-    <Modal title="Request stock" onClose={onClose} footer={<>
-      <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn btn-primary" form="orderForm" disabled={saving}>{saving ? "Saving…" : "Submit request"}</button>
-    </>}>
-      <Alert message={error} />
-      <form id="orderForm" className="row g-3" onSubmit={submit}>
-        <Field form={form} setForm={setForm} label="Blood group" name="bloodGroup" required choices={selectChoices("blood group", BLOOD_GROUPS)} />
-        <Field form={form} setForm={setForm} label="Quantity" name="quantity" type="number" required min={1} />
-        <Field form={form} setForm={setForm} label="Purpose / notes" name="purpose" />
-      </form>
-    </Modal>
-  );
-}
-
 function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
   const [scope, setScope] = useState(scopes[0] ? `${scopes[0].hospitalId}|${scopes[0].centreId}` : "");
   const [search, setSearch] = useState("");
@@ -137,7 +108,7 @@ function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
       <Alert message={error} />
       <div className="bank-dispatch-intro">
         <span className="bank-dispatch-intro-icon"><Icon name="truck" /></span>
-        <div><strong>Prepare a hospital shipment</strong><p>Select an available donor and quantity. Only released, quarantine-cleared vials will be selectable; stock is not dispatched until you confirm.</p></div>
+        <div><strong>Prepare a hospital shipment</strong><p>Select an available donor and quantity. Only released, quarantine-cleared vials will be selectable; stock is not dispatched until you confirm. Dispatched vials go straight into the hospital's stock, with no receipt step.</p></div>
       </div>
       <form id="bankDispatchForm" className="row g-3 bank-dispatch-form" onSubmit={submit}>
         <div className="col-12">
@@ -221,9 +192,9 @@ function CandidateGroup({ group, donorId, selected, onToggle, onCandidates }) {
           const number = String(vial.vialId).match(/-(\d+)$/)?.[1] || String(vial.vialId).match(/V(\d+)$/)?.[1];
           return (
             <label className={`dispatch-vial-option ${checked ? "is-selected" : ""}`} key={vial.vialId}>
-              <input className="form-check-input dispatch-vial" type="checkbox" aria-label={`Select ${vial.vialId}`} checked={checked} disabled={!checked && count >= group.quantity} onChange={() => onToggle(vial.vialId)} />
+              <input className="form-check-input dispatch-vial" type="checkbox" aria-label={`Select vial ${number || ""} of batch ${vial.batchId || ""}`} checked={checked} disabled={!checked && count >= group.quantity} onChange={() => onToggle(vial.vialId)} />
               <span className="dispatch-vial-details">
-                <span className="dispatch-vial-topline"><strong>{number ? `Vial ${number}` : "Vial"}</strong><code title={vial.vialId}>{compactDispatchId(vial.vialId)}</code></span>
+                <span className="dispatch-vial-topline"><strong>{number ? `Vial ${number}` : "Vial"}</strong>{vial.donorManualId && <code>{vial.donorManualId}</code>}</span>
                 <span className="dispatch-vial-meta">
                   <span><Icon name="person-badge" /><b>Donor UHID</b> {vial.donorUhid || vial.donorId || "—"}</span>
                   <span><Icon name="collection" /><b>Batch</b> <code title={vial.batchId || ""}>{compactDispatchId(vial.batchId) || "—"}</code></span>
@@ -351,13 +322,14 @@ export default function DispatchPage() {
   };
   const finish = () => { setModal(null); list.reload(); };
 
+  // Hospitals order by email; the ART Bank dispatches straight into their stock.
   const action = hospital
-    ? <button className="btn btn-primary" type="button" onClick={() => setModal({ type: "request" })}><Icon name="plus-lg" className="me-1" />Request stock</button>
+    ? null
     : bank ? <button className="btn btn-primary" type="button" onClick={startBankDispatch}><Icon name="truck" className="me-1" />Send stock to hospital</button> : null;
 
   return (
     <>
-      <PageTitle count={list.pagination ? `${list.pagination.total} orders` : undefined} title={hospital ? "Stock requests" : ceo ? "Hospital orders and dispatches" : "Hospital Order Allocation & Dispatch"} subtitle={hospital ? "Request stock and confirm delivered vials" : ceo ? "Read-only operations for your linked hospitals" : "Review requests, select eligible vials, and track receipt"} action={action} />
+      <PageTitle count={list.pagination ? `${list.pagination.total} orders` : undefined} title={hospital ? "Deliveries from ART Bank" : ceo ? "Hospital orders and dispatches" : "Hospital Order Allocation & Dispatch"} subtitle={hospital ? "Order stock by email. Dispatched vials appear in My Stock automatically." : ceo ? "Read-only operations for your linked hospitals" : "Select eligible vials and send them straight into a hospital's stock"} action={action} />
       <Alert message={message?.text} type={message?.type} onClose={() => setMessage(null)} />
       <Alert message={list.error} />
       {bank && <ReadyStockSummary />}
@@ -371,13 +343,13 @@ export default function DispatchPage() {
                 <td>{hospitalName(order.hospitalId)}</td>
                 <td>{order.centreId}</td>
                 <td><div className="d-flex flex-wrap gap-1">{(order.items || []).map((item, index) => <span key={index} className="nl-pill nl-pill-blood">{item.bloodGroup} × {item.quantity}</span>)}</div></td>
-                <td><span className="nl-mono">{order.vialCount ?? order.vialIds?.length ?? 0}</span>{order.vialIds?.length > 0 && <div className="nl-mono-muted text-wrap">{order.vialIds.join(", ")}</div>}</td>
+                <td><span className="nl-mono">{order.vialCount ?? order.vialIds?.length ?? 0}</span></td>
                 <td><div><Badge status={order.status} /></div>{reference && <div className="small text-secondary text-break mt-1"><span className="text-muted">Reference:</span> {reference}</div>}</td>
                 {!ceo && <td>{hospital ? order.requestedBy || "" : order.dispatchedBy || ""}</td>}
                 {!ceo && (
                   <td>
                     {bank && order.status === "PENDING" && <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "prepare", order })}>Select vials</button>}
-                    {hospital && order.status === "DISPATCHED" && <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => receive(order)}>Confirm receipt</button>}
+                    {bank && order.status === "DISPATCHED" && <button className="btn btn-sm btn-outline-primary" type="button" title="Shipment sent before direct delivery: move its vials into the hospital's stock" onClick={() => receive(order)}>Mark delivered</button>}
                   </td>
                 )}
               </tr>
@@ -386,7 +358,6 @@ export default function DispatchPage() {
         </DataTable>
         <LoadMore list={list} label="requests" />
       </div>
-      {modal?.type === "request" && <RequestStockModal user={user} onClose={() => setModal(null)} onSaved={finish} />}
       {modal?.type === "bank" && <BankDispatchModal scopes={scopes} donors={modal.donors} onClose={() => setModal(null)} onCreated={order => { list.reload(); setModal({ type: "prepare", order }); }} />}
       {modal?.type === "prepare" && <PrepareDispatchModal order={modal.order} onClose={finish} onSaved={finish} />}
     </>

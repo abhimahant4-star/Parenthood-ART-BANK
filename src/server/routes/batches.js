@@ -144,6 +144,9 @@ router.post(
       }
       const batchId = await nextBatchId(idBloodGroup);
       const vialCreatedAt = new Date();
+      // A back-dated collection whose quarantine has already ended goes straight to stock,
+      // so nobody has to release it by hand afterwards.
+      const alreadyReleased = isQuarantineComplete(end, vialCreatedAt);
       const { batch, created } = await withTransaction(async session => {
         const donorRecord = await Donor.findOne({ $or: [{ donorId }, { uhid: String(donorId).toUpperCase() }] })
           .select("donorId unitNumber bloodGroup lastCollectionAt status").session(session).lean();
@@ -182,7 +185,8 @@ router.post(
           documentsVerified: false,
           quarantineStart: start,
           quarantineEnd: end,
-          releaseStatus: "QUARANTINED"
+          releaseStatus: alreadyReleased ? "RELEASED" : "QUARANTINED",
+          ...(alreadyReleased ? { approvedBy: "system (quarantine already complete)" } : {})
         }], { session });
 
         const vials = stableVialIds.map(vialId => ({
@@ -193,21 +197,24 @@ router.post(
           stockClassification: selectedStockClassification,
           quarantineEnd: end,
           currentLocation: "ART Bank",
-          status: "QUARANTINED",
+          status: alreadyReleased ? "AVAILABLE_AT_ART_BANK" : "QUARANTINED",
           // Quarantine begins on the collection date, not when the batch was keyed in.
-          statusHistory: [{ status: "QUARANTINED", at: start, quarantineEnd: end, recordedAt: vialCreatedAt, user: req.user.username }]
+          statusHistory: [
+            { status: "QUARANTINED", at: start, quarantineEnd: end, recordedAt: vialCreatedAt, user: req.user.username },
+            ...(alreadyReleased ? [{ status: "AVAILABLE_AT_ART_BANK", at: end, recordedAt: vialCreatedAt, user: "system", note: "Quarantine had already ended when the batch was recorded" }] : [])
+          ]
         }));
         const createdVials = await Vial.insertMany(vials, { session });
         await recordOperationalEvent({
           actorId: String(req.user.id), role: req.user.role, event: "BATCH_CREATED", entityId: batchId,
-          metadata: { status: "QUARANTINED", count: createdVials.length }, ip: req.ip, session
+          metadata: { status: alreadyReleased ? "RELEASED" : "QUARANTINED", count: createdVials.length, ...(alreadyReleased ? { autoReleased: true } : {}) }, ip: req.ip, session
         });
         return { batch: createdBatch, created: createdVials };
       });
 
       res.status(201).json({
         success: true,
-        message: "Batch and individual vials created",
+        message: alreadyReleased ? "Batch created. Its quarantine had already ended, so the vials are available at the ART Bank." : "Batch and individual vials created",
         data: {
           batch,
           vials: created
@@ -225,6 +232,66 @@ router.post(
 // RELEASE BATCH FROM QUARANTINE
 // =====================================================
 
+// Releases one quarantined batch and its vials, inside the caller's transaction.
+async function releaseOneBatch(req, batchId, releaseReason, releaseAt, session, auditExtra = {}) {
+  const current = await Batch.findOne({ batchId }).session(session);
+  if (!current) throw new RouteError(404, "Batch not found", "BATCH_NOT_FOUND");
+  if (current.releaseStatus !== "QUARANTINED") throw new RouteError(400, "Batch is not in quarantine", "INVALID_RELEASE_STATUS");
+  const minimumQuarantineEnd = addCalendarMonths(new Date(current.collectionAt), 6);
+  const requiredQuarantineEnd = current.quarantineEnd && current.quarantineEnd > minimumQuarantineEnd ? current.quarantineEnd : minimumQuarantineEnd;
+  if (!isQuarantineComplete(requiredQuarantineEnd, releaseAt)) throw new RouteError(400, "The six-month quarantine period has not ended", "QUARANTINE_ACTIVE");
+
+  const released = await Batch.findOneAndUpdate(
+    { _id: current._id, releaseStatus: "QUARANTINED" },
+    { $set: { releaseStatus: "RELEASED", approvedBy: req.user.username, notes: releaseReason || current.notes } },
+    { new: true, session }
+  );
+  if (!released) throw new RouteError(400, "Batch is not in quarantine", "INVALID_RELEASE_STATUS");
+
+  const vialUpdate = await Vial.updateMany(
+    { batchId, status: "QUARANTINED" },
+    {
+      $set: { status: "AVAILABLE_AT_ART_BANK" },
+      $push: { statusHistory: { status: "AVAILABLE_AT_ART_BANK", at: releaseAt, user: req.user.username } }
+    },
+    { session }
+  );
+  if (vialUpdate.modifiedCount !== Number(current.vialCount)) {
+    throw new Error("Batch vial count does not match the quarantined vial count");
+  }
+  await recordOperationalEvent({
+    actorId: String(req.user.id), role: req.user.role, event: "BATCH_RELEASED", entityId: batchId,
+    metadata: { previousStatus: "QUARANTINED", status: "RELEASED", count: vialUpdate.modifiedCount, ...auditExtra }, ip: req.ip, session
+  });
+  return released;
+}
+
+// Releases every quarantined batch whose quarantine has ended, one batch per transaction,
+// with the same checks as a single release. Batches that fail are reported and left as they are.
+router.post("/release-ready", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"), async (req, res) => {
+  try {
+    const releaseAt = new Date();
+    const candidates = await Batch.find({ releaseStatus: "QUARANTINED", quarantineEnd: { $lte: releaseAt } }).select("batchId").sort({ quarantineEnd: 1 }).limit(500).lean();
+    const results = [];
+    for (const { batchId } of candidates) {
+      try {
+        await withTransaction(session => releaseOneBatch(req, batchId, undefined, releaseAt, session, { bulkRelease: true }));
+        results.push({ batchId, ok: true });
+      } catch (error) {
+        results.push({ batchId, ok: false, message: error instanceof RouteError ? error.message : "Could not release this batch" });
+        if (!(error instanceof RouteError)) console.error("Bulk release failed", { batchId, errorName: error?.name });
+      }
+    }
+    const released = results.filter(item => item.ok).length;
+    const failed = results.length - released;
+    const message = !results.length ? "No quarantined batches are ready to release."
+      : `${released} batch${released === 1 ? "" : "es"} released${failed ? `; ${failed} could not be released (${results.filter(item => !item.ok).map(item => `${item.batchId}: ${item.message}`).join("; ")})` : ""}.`;
+    return res.json({ success: true, message, data: { released, failed, results } });
+  } catch (error) {
+    return sendRouteError(res, error, { message: "Failed to release ready batches", errorCode: "BATCH_RELEASE_ERROR" });
+  }
+});
+
 router.post(
   "/:batchId/release",
   requireAuth,
@@ -235,38 +302,7 @@ router.post(
       const { releaseReason } = req.body;
       const releaseAt = new Date();
 
-      const batch = await withTransaction(async session => {
-        const current = await Batch.findOne({ batchId }).session(session);
-        if (!current) throw new RouteError(404, "Batch not found", "BATCH_NOT_FOUND");
-        if (current.releaseStatus !== "QUARANTINED") throw new RouteError(400, "Batch is not in quarantine", "INVALID_RELEASE_STATUS");
-        const minimumQuarantineEnd = addCalendarMonths(new Date(current.collectionAt), 6);
-        const requiredQuarantineEnd = current.quarantineEnd && current.quarantineEnd > minimumQuarantineEnd ? current.quarantineEnd : minimumQuarantineEnd;
-        if (!isQuarantineComplete(requiredQuarantineEnd, releaseAt)) throw new RouteError(400, "The six-month quarantine period has not ended", "QUARANTINE_ACTIVE");
-
-        const released = await Batch.findOneAndUpdate(
-          { _id: current._id, releaseStatus: "QUARANTINED" },
-          { $set: { releaseStatus: "RELEASED", approvedBy: req.user.username, notes: releaseReason || current.notes } },
-          { new: true, session }
-        );
-        if (!released) throw new RouteError(400, "Batch is not in quarantine", "INVALID_RELEASE_STATUS");
-
-        const vialUpdate = await Vial.updateMany(
-          { batchId, status: "QUARANTINED" },
-          {
-            $set: { status: "AVAILABLE_AT_ART_BANK" },
-            $push: { statusHistory: { status: "AVAILABLE_AT_ART_BANK", at: releaseAt, user: req.user.username } }
-          },
-          { session }
-        );
-        if (vialUpdate.modifiedCount !== Number(current.vialCount)) {
-          throw new Error("Batch vial count does not match the quarantined vial count");
-        }
-        await recordOperationalEvent({
-          actorId: String(req.user.id), role: req.user.role, event: "BATCH_RELEASED", entityId: batchId,
-          metadata: { previousStatus: "QUARANTINED", status: "RELEASED", count: vialUpdate.modifiedCount }, ip: req.ip, session
-        });
-        return released;
-      });
+      const batch = await withTransaction(session => releaseOneBatch(req, batchId, releaseReason, releaseAt, session));
 
       res.json({
         success: true,

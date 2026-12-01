@@ -19,7 +19,7 @@ const STOCK_CLASSIFICATIONS = ["KARYOTYPE_TESTED", "NORMAL_STOCK"];
 // Returns a plain-language reason the vials cannot be deleted, or null when they can.
 async function vialDeletionBlocker(vials, session) {
   const moved = vials.find(vial => STATUSES_THAT_LEFT_THE_BANK.includes(vial.status) || vial.hospitalId);
-  if (moved) return `Vial ${moved.vialId} has been sent to a hospital, so it is part of the traceability record and cannot be deleted.`;
+  if (moved) return `Vial ${String(moved.vialId || "").match(/(\d+)$/)?.[1] ? Number(String(moved.vialId).match(/(\d+)$/)[1]) : ""} of batch ${moved.batchId} has been sent to a hospital, so it is part of the traceability record and cannot be deleted.`;
   const vialIds = vials.map(vial => vial.vialId);
   if (!vialIds.length) return null;
   // Transaction reads run one at a time.

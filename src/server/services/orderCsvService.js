@@ -2,7 +2,7 @@ const { csvCell } = require("./csvService");
 
 const headers = [
   "Order ID", "Hospital ID", "Centre ID", "Requested By", "Purpose", "Status",
-  "Vial IDs", "Dispatched By", "Dispatched At", "Received By", "Received At", "Created At"
+  "Vials", "Dispatched By", "Dispatched At", "Received By", "Received At", "Created At"
 ];
 
 function rowFor(order) {
@@ -13,7 +13,7 @@ function rowFor(order) {
     order.requestedBy || "",
     order.purpose || "",
     order.status || "",
-    Array.isArray(order.vialIds) ? order.vialIds.join(", ") : "",
+    Array.isArray(order.vialIds) ? String(order.vialIds.length) : "0",
     order.dispatchedBy || "",
     order.dispatchedAt ? new Date(order.dispatchedAt).toISOString() : "",
     order.receivedBy || "",

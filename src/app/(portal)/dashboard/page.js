@@ -5,7 +5,7 @@ import { useSession } from "@/components/SessionProvider";
 import { DataTable, Icon, LoadErrors, useLoader } from "@/components/ui";
 import { loadAll } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
-import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, compactId, normalizeBloodGroup } from "@/lib/format";
+import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, normalizeBloodGroup, vialNumber } from "@/lib/format";
 
 function jobsFor(role) {
   if (role === "HOSPITAL_USER") return { vials: "/vials", stock: "/stock", reports: "/reports", orders: "/orders", couples: "/couples", declarations: "/declarations" };
@@ -17,8 +17,10 @@ function VialStatus({ status }) {
   return <span className={`activity-status ${VIAL_STATUS_TONES[status] || "gray"}`}><i />{VIAL_STATUS_LABELS[status] || "Status unavailable"}</span>;
 }
 
-function VialId({ id }) {
-  return <span className="activity-id" title={id}>{compactId(id)}</span>;
+// Vial IDs are internal and never shown: a vial is its batch or donor plus "Vial 1" / "Vial 2".
+function VialRef({ vial, owner }) {
+  const number = vialNumber(vial);
+  return <span className="activity-id">{owner ? `${owner} · ` : ""}{number ? `Vial ${number}` : "Vial"}</span>;
 }
 
 function BloodGroup({ value }) {
@@ -60,8 +62,8 @@ export default function DashboardPage() {
   const stats = hospital ? [
     ["Unused stock", statusCount("UNUSED_AT_HOSPITAL"), "droplet", "vials", "Available at your centre"],
     ["Mapped / used", statusCount("MAPPED_USED"), "check-circle", "vials", "Assigned to couple cases"],
-    ["Couple cases", summary.couples ?? (results.couples?.data || []).length, "people", "couples", "Cases in your centre"],
-    ["Requests in progress", pendingOrders + awaitingReceipt, "truck", "dispatch", "Open or awaiting receipt"]
+    ["Couple cases", summary.couples ?? (results.couples?.data || []).length, "people", "vials?tab=couples", "Cases in your centre"],
+    ["Total in your stock", stockTotal, "box-seam", "vials", "Delivered by the ART Bank"]
   ] : ceo ? [
     ["Linked branches", hospitals.length, "hospital", "hospitals", "Hospital accounts connected to you"],
     ["Vials in scope", stockTotal, "droplet", "vials", "Across linked hospitals"],
@@ -75,17 +77,17 @@ export default function DashboardPage() {
     ["Available at bank", statusCount("RELEASED", "AVAILABLE_AT_ART_BANK"), "check-circle", "vials", "Ready for allocation"],
     ["At hospitals", statusCount("DISPATCHED", "UNUSED_AT_HOSPITAL"), "hospital", "vials", "In hospital custody"],
     ["Mapped / used", statusCount("MAPPED_USED"), "person-check", "vials", "Linked to couple cases"],
-    ["Stock requests", pendingOrders, "truck", "dispatch", "Waiting for bank review"]
+    ["Open orders", pendingOrders, "truck", "dispatch", "Waiting to be dispatched"]
   ];
 
   const pending = bank ? [
     ["Quarantine release reviews", releaseEligible, "batches", "hourglass-split"],
-    ["Hospital stock requests", pendingOrders, "dispatch", "truck"],
+    ["Orders waiting to dispatch", pendingOrders, "dispatch", "truck"],
+    ["Older shipments to mark delivered", awaitingReceipt, "dispatch", "box-seam"],
     ["Unsigned drafts", declarationCounts.get("DRAFT") ?? 0, "declarations", "file-earmark-text"]
   ] : hospital ? [
-    ["Dispatches awaiting receipt", awaitingReceipt, "dispatch", "box-seam"],
     ["Declarations awaiting signature", declarationSummary?.unsignedSubmitted ?? 0, "declarations", "pen"],
-    ["Open stock requests", pendingOrders, "dispatch", "truck"]
+    ["Unused vials to map", statusCount("UNUSED_AT_HOSPITAL"), "vials", "droplet"]
   ] : [
     ["Open hospital orders", pendingOrders, "dispatch", "truck"],
     ["Orders awaiting receipt", awaitingReceipt, "dispatch", "box-seam"]
@@ -102,7 +104,7 @@ export default function DashboardPage() {
   const mixTotal = mix.reduce((sum, [, count]) => sum + count, 0);
 
   const hospitalName = id => hospitals.find(item => item.hospitalId === id)?.hospitalName || id || "—";
-  const columns = hospital ? ["Vial", "Blood group", "Current status"] : ceo ? ["Vial", "Hospital", "Centre", "Blood group", "Current status"] : ["Vial / batch", "Donor UHID", "Blood group", "Location", "Current status", ...(superAdmin ? ["Action"] : [])];
+  const columns = hospital ? ["Donor ID / vial", "Blood group", "Current status"] : ceo ? ["Vial", "Hospital", "Centre", "Blood group", "Current status"] : ["Batch / vial", "Donor UHID", "Blood group", "Location", "Current status", ...(superAdmin ? ["Action"] : [])];
   const hour = new Date().getHours();
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
@@ -142,19 +144,19 @@ export default function DashboardPage() {
               {vials.slice(0, 8).map(vial => (
                 <tr key={vial.vialId}>
                   {hospital ? (
-                    <><td><VialId id={vial.vialId} /></td><td><BloodGroup value={vial.bloodGroup} /></td></>
+                    <><td><VialRef vial={vial} owner={vial.donorManualId || vial.donorUhid} /></td><td><BloodGroup value={vial.bloodGroup} /></td></>
                   ) : ceo ? (
-                    <><td><VialId id={vial.vialId} /></td><td>{hospitalName(vial.hospitalId)}</td><td>{vial.centreId || "—"}</td><td><BloodGroup value={vial.bloodGroup} /></td></>
+                    <><td><VialRef vial={vial} /></td><td>{hospitalName(vial.hospitalId)}</td><td>{vial.centreId || "—"}</td><td><BloodGroup value={vial.bloodGroup} /></td></>
                   ) : (
                     <>
-                      <td><VialId id={vial.vialId} /><span className="activity-meta">{vial.batchId || "No batch reference"}</span></td>
+                      <td><VialRef vial={vial} owner={vial.batchId} />{vial.donorManualId && <span className="activity-meta">Donor ID {vial.donorManualId}</span>}</td>
                       <td><span className="donor-uhid">{vial.donorUhid || vial.donorId || "—"}</span></td>
                       <td><BloodGroup value={vial.bloodGroup} /></td>
                       <td>{vial.currentLocation || "—"}</td>
                     </>
                   )}
                   <td><VialStatus status={vial.status} /></td>
-                  {superAdmin && !hospital && !ceo && <td className="text-end"><RecordActions label={`vial ${vial.vialId}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} /></td>}
+                  {superAdmin && !hospital && !ceo && <td className="text-end"><RecordActions label={`vial ${vialNumber(vial)} of batch ${vial.batchId}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} /></td>}
                 </tr>
               ))}
             </DataTable>
@@ -172,12 +174,12 @@ export default function DashboardPage() {
                 <>
                   <Shortcut primary href="/donors" icon="person-plus" title="Register donor" text="Add a donor to the registry" />
                   <Shortcut href="/batches" icon="box-seam" title="Create collection batch" text="Record collection and generate vials" />
-                  <Shortcut href="/dispatch" icon="truck" title="Review stock requests" text="Manage hospital requests" />
+                  <Shortcut href="/dispatch" icon="truck" title="Send stock to hospital" text="Dispatch vials straight into a hospital's stock" />
                 </>
               ) : hospital ? (
                 <>
-                  <Shortcut primary href="/couples" icon="people" title="Open couple cases" text="View and manage centre cases" />
-                  <Shortcut href="/dispatch" icon="truck" title="Track stock request" text="Follow delivery and receipt" />
+                  <Shortcut primary href="/vials?tab=couples" icon="people" title="Open couple cases" text="Create, search and map in Stock & Couples" />
+                  <Shortcut href="/vials" icon="droplet" title="My stock" text="Vials delivered by the ART Bank" />
                   <Shortcut href="/declarations" icon="file-earmark-text" title="Review declarations" text="Check documents awaiting signature" />
                 </>
               ) : (

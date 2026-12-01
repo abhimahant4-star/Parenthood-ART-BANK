@@ -1011,6 +1011,18 @@ body{background:#f8fafc}
 .map-vial-results{display:grid;gap:6px;margin-top:10px;max-height:240px;overflow-y:auto}
 .map-vial-option{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;text-align:left}
 .map-vial-option:hover,.map-vial-option:focus{border-color:#a5b4fc;background:#eef2ff}
+.map-vial-search.is-text .form-control{font-family:var(--pb-font-ui);letter-spacing:normal;text-transform:none}
+.map-case-list{display:grid;gap:6px;max-height:260px;overflow-y:auto;padding-right:2px}
+.map-case-option{display:flex;align-items:center;gap:12px;margin:0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer}
+.map-case-option:hover{border-color:#a5b4fc;background:#f5f7ff}
+.map-case-option.is-selected{border-color:#6366f1;background:#eef2ff}
+.map-case-option.is-disabled{opacity:.55;cursor:not-allowed;background:#f8fafc}
+.map-case-option .form-check-input{flex:none;margin:0}
+.map-case-main{display:flex;flex-direction:column;min-width:0;flex:1}
+.map-case-main strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:#0f172a}
+.map-case-main span{font-size:13px;color:#334155;overflow-wrap:anywhere}
+.map-case-meta{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:11.5px;color:#64748b;white-space:nowrap}
+@media (max-width:520px){.map-case-option{flex-wrap:wrap}.map-case-meta{align-items:flex-start;width:100%;padding-left:28px}}
 .map-vial-selected{margin-top:12px;padding:12px 14px;border:1px solid #a7f3d0;border-radius:10px;background:#ecfdf5}
 .record-actions{display:inline-flex;gap:4px;white-space:nowrap}
 .record-action-btn{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;font-size:13px;transition:background .15s,color .15s,border-color .15s}
@@ -1024,3 +1036,11 @@ body{background:#f8fafc}
 .nl-blood-tile small{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:#64748b}
 @media(max-width:900px){.nl-blood-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:700px){.app-shell .nl-page-head{padding:16px}.app-shell .nl-page-head .page-title{font-size:19px}.app-shell .table td,.app-shell .table thead th{padding:10px 12px}}
+
+/* Hospital "Stock & Couples": My Stock and Couple cases tabs on one page */
+.stock-tabs{display:flex;gap:6px;margin:0 0 18px;padding:5px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;width:max-content;max-width:100%;overflow-x:auto}
+.stock-tab{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border:0;border-radius:8px;background:transparent;color:#475569;font-weight:700;font-size:14px;white-space:nowrap}
+.stock-tab:hover{background:#f1f5f9;color:#0f172a}
+.stock-tab.is-active{background:var(--pb-navy,#0b1f3a);color:#fff}
+.stock-tab-count{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;border-radius:999px;background:rgba(148,163,184,.25);font-size:11px}
+.stock-tab.is-active .stock-tab-count{background:rgba(255,255,255,.18)}

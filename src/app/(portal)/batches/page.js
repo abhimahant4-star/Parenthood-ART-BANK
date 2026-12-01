@@ -92,8 +92,8 @@ function NewBatchModal({ onClose, onSaved }) {
     if (minimumDate && collectionAt < minimumDate) return setError(`This donor's next collection date is ${minimumDate} or later.`);
     setSaving(true);
     try {
-      await apiRequest("/batches", { method: "POST", body: { donorId: donor.donorId, batchDate: `${batchDate}T00:00:00.000Z`, collectionAt, vialCount: count, stockClassification: form.stockClassification } });
-      onSaved();
+      const result = await apiRequest("/batches", { method: "POST", body: { donorId: donor.donorId, batchDate: `${batchDate}T00:00:00.000Z`, collectionAt, vialCount: count, stockClassification: form.stockClassification } });
+      onSaved(result.message);
     } catch (saveError) {
       setError(saveError.message);
       setSaving(false);
@@ -174,9 +174,28 @@ export default function BatchesPage() {
     } catch (error) { setMessage({ type: "danger", text: error.message }); }
   };
 
+  const readyCount = list.summary?.releaseEligible ?? 0;
+  const [releasingAll, setReleasingAll] = useState(false);
+  const releaseAllReady = async () => {
+    if (releasingAll || !window.confirm(`Release all ${readyCount} batch${readyCount === 1 ? "" : "es"} whose six-month quarantine has ended? Their vials become available at the ART Bank.`)) return;
+    setMessage(null);
+    setReleasingAll(true);
+    try {
+      const result = await apiRequest("/batches/release-ready", { method: "POST", body: {} });
+      setMessage({ type: result.data?.failed ? "warning" : "success", text: result.message });
+      list.reload();
+    } catch (error) { setMessage({ type: "danger", text: error.message }); }
+    finally { setReleasingAll(false); }
+  };
+
   return (
     <>
-      <PageTitle title="Collections / Batches" count={list.summary?.total !== undefined ? `${list.summary.total} batches` : undefined} subtitle="Collection batches, Karyotype tested vs normal stock, and the six-month quarantine" action={canOperateBank(user) && <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus-lg" className="me-1" />Create batch</button>} />
+      <PageTitle title="Collections / Batches" count={list.summary?.total !== undefined ? `${list.summary.total} batches` : undefined} subtitle="Collection batches, Karyotype tested vs normal stock, and the six-month quarantine" action={canOperateBank(user) && (
+        <div className="d-flex flex-wrap gap-2">
+          {canReleaseBatch(user) && readyCount > 0 && <button className="btn btn-outline-primary" type="button" disabled={releasingAll} onClick={releaseAllReady}><Icon name="unlock" className="me-1" />{releasingAll ? "Releasing…" : `Release all ready (${readyCount})`}</button>}
+          <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus-lg" className="me-1" />Create batch</button>
+        </div>
+      )} />
       <Alert message={message?.text} type={message?.type} onClose={() => setMessage(null)} />
       <Alert message={list.error} />
       <div className="section-card">
@@ -222,7 +241,7 @@ export default function BatchesPage() {
         <LoadMore list={list} label="batches" />
       </div>
       {records.element}
-      {creating && <NewBatchModal onClose={() => setCreating(false)} onSaved={() => { setCreating(false); list.reload(); donors.reload(); }} />}
+      {creating && <NewBatchModal onClose={() => setCreating(false)} onSaved={text => { setCreating(false); setMessage(text ? { type: "success", text } : null); list.reload(); donors.reload(); }} />}
     </>
   );
 }

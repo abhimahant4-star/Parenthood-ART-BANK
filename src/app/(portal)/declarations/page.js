@@ -5,7 +5,7 @@ import { DEFAULT_BANK_NAME, DEFAULT_BANK_REGD_NO, DeclarationPreviewModal } from
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, DataTable, Field, Icon, IdTag, LoadErrors, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest, loadAll } from "@/lib/api";
-import { canOperateBank, localDateTime, todayIso } from "@/lib/format";
+import { canOperateBank, localDateTime, todayIso, vialCount } from "@/lib/format";
 
 const extractRecords = result => result.data?.records || [];
 const compactId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -349,7 +349,7 @@ export default function DeclarationsPage() {
                 <td><IdTag value={declaration.declarationId} icon="file-earmark-text" /></td>
                 <td>{(data.donorNumber || data.donorUhid || data.donor) ? <span className="nl-donor-id"><Icon name="lock-fill" />{data.donorNumber || data.donorUhid || data.donor}</span> : "—"}</td>
                 <td>{declaration.hospitalId}</td>
-                <td><div className="d-flex flex-wrap gap-1">{(declaration.vialIds || data.vials || []).map(vialId => <IdTag key={vialId} value={vialId} tone="slate" />)}</div></td>
+                <td><span className="nl-count">{vialCount(declaration.vialIds || data.vials)}</span></td>
                 <td><span className="nl-count">v{declaration.currentVersion || 1}</span></td>
                 <td><Badge status={declaration.status} /></td>
                 <td>

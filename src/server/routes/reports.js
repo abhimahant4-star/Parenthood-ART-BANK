@@ -664,7 +664,7 @@ router.get(
           );
 
           doc.text(
-            `Vial IDs: ${vialIds}`
+            `Vials: ${Array.isArray(order.vialIds) ? order.vialIds.length : 0}`
           );
 
           doc.text(
@@ -908,12 +908,12 @@ registerExport("/quarantine.csv", "QUARANTINE_LEDGER_REPORT", "QUARANTINE_EXPORT
 registerExport("/utilization.csv", "UTILIZATION_REPORT", "UTILIZATION_EXPORT_ERROR", async req => {
   const vials = await Vial.find({ status: "MAPPED_USED", ...bloodGroupFilter(req.query) }).sort({ updatedAt: -1 }).limit(EXPORT_ROW_LIMIT).lean();
   const donors = await donorLookup(vials.map(vial => vial.donorId));
-  const headers = ["Vial ID", "UHID", "Manual donor ID", "Batch ID", "Blood group", "Stock type", "Hospital", "Centre", "Couple case", "Mapped on", "Mapped by"];
+  const headers = ["Batch ID", "Vial", "UHID", "Manual donor ID", "Blood group", "Stock type", "Hospital", "Centre", "Couple case", "Mapped on", "Mapped by"];
   const rows = vials.map(vial => {
     const donor = donors.get(vial.donorId) || {};
     const mapped = [...(vial.statusHistory || [])].reverse().find(entry => entry?.status === "MAPPED_USED") || {};
     return {
-      "Vial ID": vial.vialId, "UHID": donor.uhid || vial.donorId, "Manual donor ID": donor.manualDonorId, "Batch ID": vial.batchId,
+      "Batch ID": vial.batchId, "Vial": String(vial.vialId || "").match(/(\d+)$/) ? String(Number(String(vial.vialId).match(/(\d+)$/)[1])) : "", "UHID": donor.uhid || vial.donorId, "Manual donor ID": donor.manualDonorId,
       "Blood group": vial.bloodGroup, "Stock type": stockLabel(vial.stockClassification), "Hospital": vial.hospitalId, "Centre": vial.centreId,
       "Couple case": mapped.coupleId, "Mapped on": dateOnly(mapped.at), "Mapped by": mapped.by
     };

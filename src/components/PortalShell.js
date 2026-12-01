@@ -14,11 +14,13 @@ const ADMIN_NAV = [
   ["audit", "journal-text", "Audit Logs"], ["users", "person-gear", "Users"], ["signatures", "pen", "Signatures"]
 ];
 const SETTINGS = ["settings", "gear", "Settings"];
+// Old addresses that moved: hospitals now manage couple cases in the Stock & Couples page.
+const MOVED_PAGES = { HOSPITAL_USER: { couples: "/vials?tab=couples" } };
 
 export function navItems(role) {
   if (role === "HOSPITAL_USER") return [
-    ["dashboard", "grid-1x2", "Dashboard"], ["vials", "droplet", "My Stock"], ["dispatch", "truck", "Stock requests"],
-    ["couples", "people", "Couple Cases"], ["declarations", "file-earmark-text", "Declarations"],
+    ["dashboard", "grid-1x2", "Dashboard"], ["vials", "droplet", "Stock & Couples"],
+    ["declarations", "file-earmark-text", "Declarations"],
     ["documents", "paperclip", "Submitted Documents"], ["reports", "bar-chart", "Reports"], SETTINGS
   ];
   if (role === "CHAIN_CEO") return [
@@ -41,7 +43,7 @@ export function PortalShell({ children }) {
   useEffect(() => {
     if (!ready) return;
     if (!user) router.replace("/login");
-    else if (!allowed) router.replace("/dashboard");
+    else if (!allowed) router.replace(MOVED_PAGES[user.role]?.[page] || "/dashboard");
   }, [ready, user, allowed, router]);
 
   if (!ready || !user || !allowed) return <div className="p-5 text-center text-secondary">Loading…</div>;

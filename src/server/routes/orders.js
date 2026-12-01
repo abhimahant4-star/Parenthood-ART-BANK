@@ -82,10 +82,8 @@ router.post(
       }
 
       if (req.user.role === "HOSPITAL_USER") {
-        if (!req.user.hospitalId || !req.user.centreId) return res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
-        if (hospitalId !== req.user.hospitalId || centreId !== req.user.centreId) {
-          return res.status(403).json({ success: false, message: "You can only request stock for your own hospital and centre", errorCode: "HOSPITAL_SCOPE_DENIED" });
-        }
+        // Hospitals now order stock by email; the ART Bank dispatches it straight into their stock.
+        return res.status(403).json({ success: false, message: "Stock is ordered by email to the ART Bank. Dispatched vials appear in My Stock automatically.", errorCode: "ORDER_BY_EMAIL" });
       } else {
         const target = await User.exists({ role: "HOSPITAL_USER", active: true, hospitalId, centreId });
         if (!target) return res.status(400).json({ success: false, message: "Choose an active hospital and centre", errorCode: "INVALID_HOSPITAL_SCOPE" });
@@ -197,12 +195,18 @@ router.post(
         const unavailable = currentVials.filter(vial => vial.status !== "AVAILABLE_AT_ART_BANK" || !vial.quarantineEnd || vial.quarantineEnd > dispatchAt);
         if (unavailable.length) throw new RouteError(400, "One or more vials are not available", "VIAL_NOT_AVAILABLE", { vialIds: unavailable.map(vial => vial.vialId) });
 
+        // Direct delivery: dispatched vials go straight into the hospital's stock. There is no
+        // separate hospital receipt step; the history still records both the dispatch and the arrival.
+        const scope = { hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId, orderId: currentOrder.orderId };
         for (const vial of currentVials) {
           const claimed = await Vial.updateOne(
             { _id: vial._id, status: "AVAILABLE_AT_ART_BANK", quarantineEnd: { $lte: dispatchAt } },
             {
-              $set: { status: "DISPATCHED", currentLocation: currentOrder.hospitalId, hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId },
-              $push: { statusHistory: { status: "DISPATCHED", at: dispatchAt, hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId, orderId: currentOrder.orderId, dispatchedBy: req.user.username } }
+              $set: { status: "UNUSED_AT_HOSPITAL", currentLocation: currentOrder.hospitalId, hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId },
+              $push: { statusHistory: { $each: [
+                { status: "DISPATCHED", at: dispatchAt, ...scope, dispatchedBy: req.user.username },
+                { status: "UNUSED_AT_HOSPITAL", at: dispatchAt, ...scope, receivedBy: "direct delivery" }
+              ] } }
             },
             { session }
           );
@@ -211,7 +215,10 @@ router.post(
 
         const updatedOrder = await Order.findOneAndUpdate(
           { _id: currentOrder._id, status: "PENDING" },
-          { $set: { status: "DISPATCHED", dispatchedBy: req.user.username, vialIds, courierDetails: courierDetails || null, dispatchedAt: dispatchAt } },
+          { $set: {
+            status: "RECEIVED", dispatchedBy: req.user.username, vialIds, courierDetails: courierDetails || null, dispatchedAt: dispatchAt,
+            receivedBy: "direct delivery", receivedVialIds: vialIds, receivedAt: dispatchAt
+          } },
           { new: true, session }
         );
         if (!updatedOrder) throw new RouteError(400, "Order cannot be dispatched in current status", "INVALID_ORDER_STATUS");
@@ -219,14 +226,14 @@ router.post(
         const updatedVials = await Vial.find({ vialId: { $in: vialIds } }).session(session);
         await recordOperationalEvent({
           actorId: String(req.user.id), role: req.user.role, event: "ORDER_DISPATCHED", entityId: currentOrder.orderId,
-          metadata: { previousStatus: "PENDING", status: "DISPATCHED", count: updatedVials.length, hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId }, ip: req.ip, session
+          metadata: { previousStatus: "PENDING", status: "RECEIVED", directDelivery: true, count: updatedVials.length, hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId }, ip: req.ip, session
         });
         return { order: updatedOrder, vials: updatedVials };
       });
 
       res.json({
         success: true,
-        message: "Order dispatched successfully",
+        message: "Vials dispatched and added to the hospital's stock",
         data: {
           order,
           vials
@@ -239,20 +246,24 @@ router.post(
   }
 );
 
-// RECEIVE / ISOLATE VIALS - HOSPITAL
+// RECEIVE VIALS
+// New dispatches are delivered directly. This completes shipments sent before that change:
+// the ART Bank marks them delivered (hospitals may still confirm their own).
 router.post(
   "/:orderId/receive",
   requireAuth,
-  allowRoles("HOSPITAL_USER"),
+  allowRoles("HOSPITAL_USER", "SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF"),
   async (req, res) => {
     try {
-      if (!req.user.hospitalId || !req.user.centreId) return res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
+      const hospitalUser = req.user.role === "HOSPITAL_USER";
+      if (hospitalUser && (!req.user.hospitalId || !req.user.centreId)) return res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
       const { orderId } = req.params;
       const { vialIds } = req.body;
       const receivedAt = new Date();
+      const orderScope = hospitalUser ? { hospitalId: req.user.hospitalId, centreId: req.user.centreId } : {};
 
       const { order, vials } = await withTransaction(async session => {
-        const currentOrder = await Order.findOne({ orderId, hospitalId: req.user.hospitalId, centreId: req.user.centreId }).session(session);
+        const currentOrder = await Order.findOne({ orderId, ...orderScope }).session(session);
         if (!currentOrder) throw new RouteError(404, "Order not found", "ORDER_NOT_FOUND");
         if (currentOrder.status !== "DISPATCHED") throw new RouteError(400, "Order is not in dispatched status", "INVALID_ORDER_STATUS");
         if (!Array.isArray(vialIds) || !vialIds.length) throw new RouteError(400, "At least one vialId is required", "VIALS_REQUIRED");
@@ -285,7 +296,7 @@ router.post(
         }
 
         const updatedOrder = await Order.findOneAndUpdate(
-          { _id: currentOrder._id, status: "DISPATCHED", hospitalId: req.user.hospitalId, centreId: req.user.centreId },
+          { _id: currentOrder._id, status: "DISPATCHED", hospitalId: currentOrder.hospitalId, centreId: currentOrder.centreId },
           { $set: { status: "RECEIVED", receivedBy: req.user.username, receivedVialIds: vialIds, receivedAt } },
           { new: true, session }
         );
@@ -301,10 +312,9 @@ router.post(
       res.json({
         success: true,
         message: "Vials received and isolated successfully",
-        data: {
-          order: minimizeHospitalOrder(order),
-          vials: vials.map(minimizeHospitalVial)
-        }
+        data: hospitalUser
+          ? { order: minimizeHospitalOrder(order), vials: vials.map(minimizeHospitalVial) }
+          : { order, vials }
       });
 
     } catch (error) {

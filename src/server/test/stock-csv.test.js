@@ -7,14 +7,14 @@ const { stockCsvStream } = require("../services/stockCsvService");
 async function* vialFixtures(count) {
   for (let index = 0; index < count; index++) {
     yield {
-      vialId: index === 0 ? "=1+1" : `VIAL-${index}`,
+      vialId: `VIAL-${index}`,
       donorId: `DONOR-${index}`,
       batchId: `BATCH-${index}`,
       bloodGroup: "O+",
       hospitalId: "HOSP-1",
       centreId: "CENTRE-1",
       status: "AVAILABLE_AT_ART_BANK",
-      currentLocation: "ART Bank"
+      currentLocation: index === 0 ? "=1+1" : "ART Bank"
     };
   }
 }
@@ -27,7 +27,7 @@ test("stock CSV streams every row beyond the former 10,000-row cap", async () =>
     rows += (chunk.match(/\r\n/g) || []).length;
   }
   assert.equal(rows, 10008); // header plus 10,007 vials
-  assert.ok(first.startsWith("\uFEFF\"Vial ID\""));
+  assert.ok(first.startsWith("\uFEFF\"Batch ID\""));
   assert.ok(first.includes("\"Donor ID\""));
 });
 
@@ -35,7 +35,7 @@ test("hospital stock CSV omits donor and batch identifiers and keeps formula pro
   const chunks = [];
   for await (const chunk of stockCsvStream(vialFixtures(1), true)) chunks.push(chunk);
   const csv = chunks.join("");
-  assert.match(csv, /\"Vial ID\",\"Blood group\",\"Status\",\"Location\"/);
+  assert.match(csv, /\"Vial\",\"Blood group\",\"Status\",\"Location\"/);
   assert.equal(csv.includes("Donor ID"), false);
   assert.equal(csv.includes("Batch ID"), false);
   assert.match(csv, /"'=1\+1"/);

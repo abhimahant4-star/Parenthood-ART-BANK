@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useSession } from "./SessionProvider";
 import { Alert, Field, Icon, Modal } from "./ui";
 import { apiRequest } from "@/lib/api";
-import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS } from "@/lib/format";
+import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, vialNumber } from "@/lib/format";
 
 export function useIsSuperAdmin() {
   const { user } = useSession();
@@ -82,7 +82,7 @@ export function EditVialModal({ vial, onClose, onSaved }) {
     run(() => apiRequest(`/vials/${enc(vial.vialId)}`, { method: "PUT", body: form }));
   };
   return (
-    <Modal title={`Edit vial ${vial.vialId}`} onClose={onClose} footer={<SaveFooter formId="editVialForm" saving={saving} onClose={onClose} />}>
+    <Modal title={`Edit vial ${vialNumber(vial)} of batch ${vial.batchId}`} onClose={onClose} footer={<SaveFooter formId="editVialForm" saving={saving} onClose={onClose} />}>
       <Alert message={error} />
       <form id="editVialForm" className="row g-3" onSubmit={submit}>
         <Field form={form} setForm={setForm} label="Stock type" name="stockClassification" col="col-12" choices={STOCK_CHOICES} />
@@ -167,7 +167,7 @@ export function useRecordModals(onChanged) {
     : modal.type === "editVial" ? <EditVialModal vial={modal.record} onClose={close} onSaved={done} />
     : modal.type === "editBatch" ? <EditBatchModal batch={modal.record} onClose={close} onSaved={done} />
     : modal.type === "editDonor" ? <EditDonorModal donor={modal.record} onClose={close} onSaved={done} />
-    : modal.type === "deleteVial" ? <DeleteRecordModal kind="vial" id={modal.record.vialId} path={`/vials/${enc(modal.record.vialId)}`} consequence="The vial is removed and its batch's vial count goes down by one. Vials that have been sent to a hospital cannot be deleted." onClose={close} onDeleted={done} />
+    : modal.type === "deleteVial" ? <DeleteRecordModal kind={`vial ${vialNumber(modal.record)} of batch ${modal.record.batchId}`} id={modal.record.batchId} path={`/vials/${enc(modal.record.vialId)}`} consequence="The vial is removed and its batch's vial count goes down by one. Vials that have been sent to a hospital cannot be deleted." onClose={close} onDeleted={done} />
     : modal.type === "deleteBatch" ? <DeleteRecordModal kind="batch" id={modal.record.batchId} path={`/batches/${enc(modal.record.batchId)}`} consequence="The batch and all of its vials are removed. This is only allowed while none of its vials has left the ART Bank." onClose={close} onDeleted={done} />
     : modal.type === "deleteDonor" ? <DeleteRecordModal kind="donor" id={modal.record.uhid || modal.record.donorId} path={`/donors/${enc(modal.record.donorId)}`} consequence="The donor record and their private Aadhaar and document files are removed. A donor with batches or vials must have those deleted first." onClose={close} onDeleted={done} />
     : null;

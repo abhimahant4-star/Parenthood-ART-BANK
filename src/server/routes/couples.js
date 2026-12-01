@@ -47,6 +47,14 @@ router.get(
         ? { hospitalId: req.user.hospitalId, centreId: req.user.centreId }
         : {};
       if (req.user.role === "HOSPITAL_USER" && (!req.user.hospitalId || !req.user.centreId)) return res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
+      // Search by case ID, or by either partner's name for roles allowed to see couple identities.
+      const search = String(req.query.q || "").trim().slice(0, 100);
+      if (search) {
+        const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const or = [{ coupleId: new RegExp(escaped, "i") }];
+        if (["HOSPITAL_USER", "SUPER_ADMIN"].includes(req.user.role)) or.push({ "wife.name": new RegExp(escaped, "i") }, { "husband.name": new RegExp(escaped, "i") });
+        filter.$or = or;
+      }
       const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 500);
       const skip = Math.min(Math.max(Number.parseInt(req.query.skip, 10) || 0, 0), 100000);
       const [couples, total] = await Promise.all([Couple.find(filter)

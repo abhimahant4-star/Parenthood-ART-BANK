@@ -6,7 +6,7 @@ import { RecordActions, useIsSuperAdmin, useRecordModals } from "@/components/Re
 import { BulkDonorImportModal } from "@/components/BulkDonorImport";
 import { Alert, Badge, BloodPill, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, selectChoices, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment, downloadFile } from "@/lib/api";
-import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, displayDob, localDate, normalizeBloodGroup, validUploadFile } from "@/lib/format";
+import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, displayDob, localDate, normalizeBloodGroup, validUploadFile, vialNumber } from "@/lib/format";
 
 const DONOR_STATUSES = ["Active", "Inactive", "Retired"];
 const MARITAL_LABELS = { MARRIED: "Married", UNMARRIED: "Unmarried" };
@@ -295,8 +295,8 @@ function DonorDetailModal({ donor: initialDonor, onClose, onChanged, onEdit, onD
       <section className="donor-traceability-section">
         <h6><Icon name="droplet-half" />Vial traceability</h6>
         <Alert message={vials.error} />
-        <DataTable headers={["Vial ID", "Batch", "Blood group", "Location", "Status"]} empty={vials.loading ? "Loading records…" : "No vial records found"}>
-          {vials.records.map(vial => <tr key={vial.vialId}><td><IdTag value={vial.vialId} icon="droplet-half" /></td><td><IdTag value={vial.batchId} tone="slate" /></td><td><BloodPill value={normalizeBloodGroup(vial.bloodGroup)} /></td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>)}
+        <DataTable headers={["Batch", "Vial", "Blood group", "Location", "Status"]} empty={vials.loading ? "Loading records…" : "No vial records found"}>
+          {vials.records.map(vial => <tr key={vial.vialId}><td><IdTag value={vial.batchId} tone="slate" /></td><td><span className="vial-number">{vialNumber(vial) || "—"}</span></td><td><BloodPill value={normalizeBloodGroup(vial.bloodGroup)} /></td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>)}
         </DataTable>
         <LoadMore list={vials} />
       </section>

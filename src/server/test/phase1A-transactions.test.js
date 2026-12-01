@@ -446,6 +446,25 @@ test("batch creation commits batch and numbered vial IDs beginning at 3", async 
   assert.equal(await Vial.countDocuments({ batchId: response.body.data.batch.batchId }), 2);
 });
 
+test("a back-dated batch whose quarantine has already ended is created as released stock", async () => {
+  const donor = await createDonor();
+  const now = new Date();
+  const collectedAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 7, 1)).toISOString().slice(0, 10);
+  const response = await request("/api/batches", bankToken, "POST", {
+    donorId: donor.donorId, batchDate: now.toISOString(), collectionAt: collectedAt, vialCount: 2, stockClassification: "NORMAL_STOCK"
+  });
+  if (response.status === 201 && response.body?.data) {
+    tracked.batches.push(response.body.data.batch.batchId);
+    tracked.vials.push(...response.body.data.vials.map(vial => vial.vialId));
+  }
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.batch.releaseStatus, "RELEASED");
+  const vials = await Vial.find({ batchId: response.body.data.batch.batchId }).lean();
+  assert.equal(vials.length, 2);
+  assert.ok(vials.every(vial => vial.status === "AVAILABLE_AT_ART_BANK"));
+  assert.deepEqual(vials[0].statusHistory.map(event => event.status), ["QUARANTINED", "AVAILABLE_AT_ART_BANK"]);
+});
+
 test("batch collection enforces date-only input and a six-month donor interval", async () => {
   const donor = await createDonor();
   const now = new Date();
@@ -730,6 +749,27 @@ test("batch release commits batch and vial status changes together", async () =>
   assert.equal((await Vial.findOne({ vialId: vial.vialId })).status, "AVAILABLE_AT_ART_BANK");
 });
 
+test("release-ready releases every quarantined batch whose quarantine has ended and leaves active ones", async () => {
+  const expiredAt = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+  const readyId = `TEST-BATCH-${runId}-${crypto.randomUUID()}`;
+  const activeId = `TEST-BATCH-${runId}-${crypto.randomUUID()}`;
+  tracked.batches.push(readyId, activeId);
+  const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await Batch.create({ batchId: readyId, collectionAt: expiredAt, vialCount: 1, quarantineStart: expiredAt, quarantineEnd: expiredAt, releaseStatus: "QUARANTINED" });
+  await Batch.create({ batchId: activeId, collectionAt: new Date(), vialCount: 1, quarantineStart: new Date(), quarantineEnd: future, releaseStatus: "QUARANTINED" });
+  const readyVial = await createVial({ status: "QUARANTINED", quarantineEnd: expiredAt });
+  readyVial.batchId = readyId;
+  await readyVial.save();
+
+  const response = await request("/api/batches/release-ready", bankToken, "POST", {});
+  assert.equal(response.status, 200);
+  assert.ok(response.body.data.results.some(item => item.batchId === readyId && item.ok));
+  assert.equal(response.body.data.results.some(item => item.batchId === activeId), false);
+  assert.equal((await Batch.findOne({ batchId: readyId })).releaseStatus, "RELEASED");
+  assert.equal((await Batch.findOne({ batchId: activeId })).releaseStatus, "QUARANTINED");
+  assert.equal((await Vial.findOne({ vialId: readyVial.vialId })).status, "AVAILABLE_AT_ART_BANK");
+});
+
 test("batch release rejects a quarantine period shorter than six months", async () => {
   const batchId = `TEST-BATCH-${runId}-${crypto.randomUUID()}`;
   tracked.batches.push(batchId);
@@ -839,9 +879,11 @@ test("order dispatch commits order and vial changes together", async () => {
   const order = await createOrder();
   const response = await request(`/api/orders/${order.orderId}/dispatch`, bankToken, "POST", { vialIds: [vial.vialId], courierDetails: { reference: "test" } });
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.order.status, "DISPATCHED");
-  assert.equal(response.body.data.vials[0].status, "DISPATCHED");
+  // Direct delivery: the vials land in the hospital's stock with no receipt step.
+  assert.equal(response.body.data.order.status, "RECEIVED");
+  assert.equal(response.body.data.vials[0].status, "UNUSED_AT_HOSPITAL");
   assert.deepEqual(response.body.data.order.vialIds, [vial.vialId]);
+  assert.deepEqual(response.body.data.vials[0].statusHistory.slice(-2).map(event => event.status), ["DISPATCHED", "UNUSED_AT_HOSPITAL"]);
   const historicalAfter = await Vial.findOne({ vialId: historicalVial.vialId }).lean();
   assert.equal(historicalAfter.status, historicalBefore.status);
   assert.deepEqual(historicalAfter.statusHistory, historicalBefore.statusHistory);
@@ -874,8 +916,8 @@ test("only one concurrent dispatch can claim a shared vial", async () => {
   const loser = results.find(result => result.status !== 200);
   assert.equal(loser.status, 400);
   assert.equal(loser.body.errorCode, "VIAL_NOT_AVAILABLE");
-  assert.equal((await Vial.findOne({ vialId: vial.vialId })).status, "DISPATCHED");
-  assert.equal(await Order.countDocuments({ orderId: { $in: [first.orderId, second.orderId] }, status: "DISPATCHED" }), 1);
+  assert.equal((await Vial.findOne({ vialId: vial.vialId })).status, "UNUSED_AT_HOSPITAL");
+  assert.equal(await Order.countDocuments({ orderId: { $in: [first.orderId, second.orderId] }, status: "RECEIVED" }), 1);
 });
 
 test("order receipt commits order and all vial status changes together", async () => {
@@ -887,6 +929,19 @@ test("order receipt commits order and all vial status changes together", async (
   assert.equal(response.body.data.vials[0].status, "UNUSED_AT_HOSPITAL");
   assert.equal(Object.hasOwn(response.body.data.order, "donorId"), false);
   for (const field of ["donorId", "batchId", "statusHistory"]) assert.equal(Object.hasOwn(response.body.data.vials[0], field), false);
+});
+
+test("hospitals cannot create stock requests; the ART Bank can mark an older dispatch delivered", async () => {
+  const denied = await request("/api/orders", hospitalToken, "POST", { hospitalId, centreId, items: [{ bloodGroup: "O+", quantity: 1 }] });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.errorCode, "ORDER_BY_EMAIL");
+
+  const vial = await createVial({ status: "DISPATCHED", hospital: hospitalId, centre: centreId });
+  const order = await createOrder({ status: "DISPATCHED", vialIds: [vial.vialId] });
+  const delivered = await request(`/api/orders/${order.orderId}/receive`, bankToken, "POST", { vialIds: [vial.vialId] });
+  assert.equal(delivered.status, 200);
+  assert.equal((await Order.findOne({ orderId: order.orderId })).status, "RECEIVED");
+  assert.equal((await Vial.findOne({ vialId: vial.vialId })).status, "UNUSED_AT_HOSPITAL");
 });
 
 test("order receipt rolls back vial updates if the later order update fails", async () => {
