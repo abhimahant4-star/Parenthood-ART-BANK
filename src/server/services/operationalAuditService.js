@@ -21,7 +21,10 @@ const METADATA_TYPES = new Map([
   ["hospitalId", "id"], ["centreId", "id"], ["batchId", "id"], ["orderId", "id"],
   ["coupleId", "id"], ["vialId", "id"], ["declarationId", "id"], ["attachmentId", "id"], ["relatedId", "id"],
   ["category", "category"],
-  ["requestId", "id"], ["roleChanged", "role"], ["assignedRole", "role"], ["active", "boolean"], ["ceoLinked", "boolean"]
+  ["requestId", "id"], ["roleChanged", "role"], ["assignedRole", "role"], ["active", "boolean"], ["ceoLinked", "boolean"],
+  // How an action happened: auto-release at batch creation, "Release all ready", direct delivery
+  // on dispatch, donor-wise mapping, and donors created by bulk import (source: BULK_IMPORT).
+  ["autoReleased", "boolean"], ["bulkRelease", "boolean"], ["directDelivery", "boolean"], ["byDonor", "boolean"], ["source", "status"]
 ]);
 const ATTACHMENT_CATEGORIES = new Set([
   "IDENTITY_DOCUMENT", "BANK_DOCUMENT", "BATCH_DOCUMENT", "DONOR_DOCUMENT", "DONOR_AADHAAR"

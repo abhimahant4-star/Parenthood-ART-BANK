@@ -208,7 +208,7 @@ export default function BatchesPage() {
             <button className="btn btn-outline-secondary" type="button" onClick={() => { setQ(""); setStatus(""); }}>Clear filters</button>
           </div>
         </div>
-        <DataTable headers={["Batch ID", "Donor", "Blood group", "Stock type", "Collection date", "Vials", "Quarantine ends", "Status", "Action"]} empty={list.loading ? "Loading batches…" : "No records yet"}>
+        <DataTable headers={["Batch ID", "UHID", "Donor ID", "Blood group", "Stock type", "Collection date", "Vials", "Quarantine ends", "Status", "Action"]} empty={list.loading ? "Loading batches…" : "No records yet"}>
           {list.records.map(batch => {
             const donorId = batch.donor?.donorId;
             const donor = donorFor(donorId);
@@ -218,10 +218,8 @@ export default function BatchesPage() {
             return (
               <tr key={batch.batchId}>
                 <td>{String(batch.batchId).length > 22 ? <BatchId id={batch.batchId} /> : <IdTag value={batch.batchId} icon="layers" />}</td>
-                <td>
-                  <div className="d-flex align-items-center gap-2 flex-wrap"><IdTag value={donor?.uhid || donorId} icon="fingerprint" tone="slate" />{donor?.manualDonorId && <span className="nl-donor-id"><Icon name="lock-fill" />{donor.manualDonorId}</span>}</div>
-                  <div className="nl-mono-muted mt-1">{donor?.name || ""}</div>
-                </td>
+                <td><IdTag value={donor?.uhid || donorId} icon="fingerprint" tone="slate" /></td>
+                <td>{donor?.manualDonorId ? <span className="nl-donor-id"><Icon name="lock-fill" />{donor.manualDonorId}</span> : "—"}</td>
                 <td><BloodPill value={batch.bloodGroup || donor?.bloodGroup} /></td>
                 <td><StockPill value={batch.stockClassification} /></td>
                 <td>{localDate(batch.collectionAt)}</td>
