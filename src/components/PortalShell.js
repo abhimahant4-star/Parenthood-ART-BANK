@@ -25,10 +25,10 @@ export function navItems(role) {
   ];
   if (role === "CHAIN_CEO") return [
     ["dashboard", "grid-1x2", "Dashboard"], ["hospitals", "hospital", "Hospitals"], ["vials", "droplet", "Stock"],
-    ["dispatch", "truck", "Orders & dispatch"], ["reports", "bar-chart", "Stock Reports"], SETTINGS
+    ["reports", "bar-chart", "Stock Reports"], SETTINGS
   ];
   if (role === "SUPER_ADMIN") return [...ADMIN_NAV, SETTINGS];
-  return [...ADMIN_NAV.filter(([page]) => page !== "users" && page !== "hospitals" && (role !== "ART_BANK_STAFF" || page !== "audit")), SETTINGS];
+  return [...ADMIN_NAV.filter(([page]) => !["users", "hospitals", "audit"].includes(page)), SETTINGS];
 }
 
 export function PortalShell({ children }) {

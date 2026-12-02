@@ -27,7 +27,7 @@ function auditQuery({ action, role, entity, from, to }) {
 router.get(
   "/",
   requireAuth,
-  allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"),
+  allowRoles("SUPER_ADMIN"),
   async (req, res) => {
     try {
       const { limit = 100, skip = 0 } = req.query;
@@ -59,7 +59,7 @@ router.get(
 );
 
 // Lists the action and entity names that exist, for the filter dropdowns.
-router.get("/options", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"), async (req, res) => {
+router.get("/options", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
   try {
     const [actions, entities] = await Promise.all([AuditLog.distinct("action"), AuditLog.distinct("entity")]);
     const clean = (values, pattern) => values.filter(value => typeof value === "string" && pattern.test(value)).sort();
@@ -71,7 +71,7 @@ router.get("/options", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"),
 });
 
 // Exports the filtered, privacy-projected audit trail as CSV. The export itself is audited.
-router.get("/export.csv", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"), async (req, res) => {
+router.get("/export.csv", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
   try {
     const logs = await AuditLog.find(auditQuery(req.query)).sort({ createdAt: -1, _id: -1 }).limit(EXPORT_ROW_LIMIT).lean();
     await AuditLog.create({ userId: String(req.user.id), role: req.user.role, action: "REPORT_EXPORT", entity: "AUDIT_TRAIL_REPORT", summary: "CSV report export", ip: req.ip, newValues: { format: "CSV" } });

@@ -2,16 +2,22 @@ const { csvCell } = require("./csvService");
 
 // Vial IDs are internal and never exported; a vial is its batch plus its number (1 or 2).
 const vialNumber = vialId => { const match = String(vialId || "").match(/(\d+)$/); return match ? String(Number(match[1])) : ""; };
+const stockType = value => (value === "KARYOTYPE_TESTED" ? "Karyotype tested" : value === "NORMAL_STOCK" ? "Normal stock" : "");
+const statusText = value => String(value || "").replaceAll("_", " ").toLowerCase().replace(/^./, letter => letter.toUpperCase()).replace(/\bart\b/gi, "ART");
+// "Used" means mapped to a couple case; everything else is still unused stock.
+const usedText = status => (status === "MAPPED_USED" ? "Used" : "Unused");
 
+// Stock snapshot: where each vial is and whether it is used. No donor or couple details.
 async function* stockCsvStream(vials, hospitalUser) {
   const headers = hospitalUser
-    ? ["Vial", "Blood group", "Status", "Location"]
-    : ["Batch ID", "Vial", "Donor ID", "Blood group", "Hospital", "Centre", "Status", "Location"];
-  yield `\uFEFF${headers.map(csvCell).join(",")}\r\n`;
+    ? ["Vial", "Blood group", "Stock type", "Used / unused", "Status", "Location"]
+    : ["Batch ID", "Vial", "Blood group", "Stock type", "Used / unused", "Status", "Hospital", "Centre", "Location"];
+  yield `﻿${headers.map(csvCell).join(",")}\r\n`;
   for await (const vial of vials) {
+    const common = [vial.bloodGroup, stockType(vial.stockClassification), usedText(vial.status), statusText(vial.status)];
     const row = hospitalUser
-      ? [vialNumber(vial.vialId), vial.bloodGroup, vial.status, vial.currentLocation]
-      : [vial.batchId, vialNumber(vial.vialId), vial.donorId, vial.bloodGroup, vial.hospitalId, vial.centreId, vial.status, vial.currentLocation];
+      ? [vialNumber(vial.vialId), ...common, vial.currentLocation]
+      : [vial.batchId, vialNumber(vial.vialId), ...common, vial.hospitalId || "", vial.centreId || "", vial.currentLocation];
     yield `${row.map(csvCell).join(",")}\r\n`;
   }
 }

@@ -9,7 +9,7 @@ import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, normalizeBloodGr
 
 function jobsFor(role) {
   if (role === "HOSPITAL_USER") return { vials: "/vials", stock: "/stock", reports: "/reports", orders: "/orders", couples: "/couples", declarations: "/declarations" };
-  if (role === "CHAIN_CEO") return { hospitals: "/hospitals", vials: "/vials", stock: "/stock", orders: "/orders", reports: "/reports" };
+  if (role === "CHAIN_CEO") return { hospitals: "/hospitals", vials: "/vials", stock: "/stock", reports: "/reports" };
   return { donors: "/donors", batches: "/batches", vials: "/vials", stock: "/stock", reports: "/reports", orders: "/orders", declarations: "/declarations" };
 }
 
@@ -67,8 +67,8 @@ export default function DashboardPage() {
   ] : ceo ? [
     ["Linked branches", hospitals.length, "hospital", "hospitals", "Hospital accounts connected to you"],
     ["Vials in scope", stockTotal, "droplet", "vials", "Across linked hospitals"],
-    ["Open orders", pendingOrders, "truck", "dispatch", "Waiting for ART Bank"],
-    ["Awaiting receipt", awaitingReceipt, "box-seam", "dispatch", "Dispatched to linked hospitals"]
+    ["Unmapped stock", statusCount("UNUSED_AT_HOSPITAL"), "droplet", "vials", "At hospitals, not yet mapped"],
+    ["Mapped / used", statusCount("MAPPED_USED"), "check-circle", "vials", "Mapped to couple cases"]
   ] : [
     ["Donor registry", summary.donors ?? (results.donors?.data || []).length, "people", "donors", "Registered donor records"],
     ["Collection batches", summary.batches ?? (results.batches?.data || []).length, "collection", "batches", "Recorded collections"],
@@ -89,14 +89,14 @@ export default function DashboardPage() {
     ["Declarations awaiting signature", declarationSummary?.unsignedSubmitted ?? 0, "declarations", "pen"],
     ["Unused vials to map", statusCount("UNUSED_AT_HOSPITAL"), "vials", "droplet"]
   ] : [
-    ["Open hospital orders", pendingOrders, "dispatch", "truck"],
-    ["Orders awaiting receipt", awaitingReceipt, "dispatch", "box-seam"]
+    ["Unmapped vials at linked hospitals", statusCount("UNUSED_AT_HOSPITAL"), "vials", "droplet"],
+    ["Mapped vials at linked hospitals", statusCount("MAPPED_USED"), "vials", "check-circle"]
   ];
 
   const mix = hospital ? [
     ["Unused hospital stock", statusCount("UNUSED_AT_HOSPITAL"), "hospital"], ["Mapped / used", statusCount("MAPPED_USED"), "used"]
   ] : ceo ? [
-    ["Dispatched", statusCount("DISPATCHED"), "bank"], ["Unused at hospitals", statusCount("UNUSED_AT_HOSPITAL"), "hospital"], ["Mapped / used", statusCount("MAPPED_USED"), "used"]
+    ["Unmapped at hospitals", statusCount("UNUSED_AT_HOSPITAL"), "hospital"], ["Mapped / used", statusCount("MAPPED_USED"), "used"]
   ] : [
     ["At ART Bank", statusCount("RELEASED", "AVAILABLE_AT_ART_BANK"), "bank"], ["In quarantine", statusCount("QUARANTINED"), "quarantine"],
     ["At hospitals", statusCount("DISPATCHED", "UNUSED_AT_HOSPITAL"), "hospital"], ["Mapped / used", statusCount("MAPPED_USED"), "used"]
@@ -183,7 +183,10 @@ export default function DashboardPage() {
                   <Shortcut href="/declarations" icon="file-earmark-text" title="Review declarations" text="Check documents awaiting signature" />
                 </>
               ) : (
-                <Shortcut primary href="/reports" icon="bar-chart-line" title="Open stock reports" text="Review available operational summaries" />
+                <>
+                  <Shortcut primary href="/vials" icon="droplet" title="Linked hospital stock" text="Mapped and unmapped vials by hospital and centre" />
+                  <Shortcut href="/reports" icon="bar-chart-line" title="Export stock" text="Download linked hospital stock as CSV" />
+                </>
               )}
             </div>
           </section>

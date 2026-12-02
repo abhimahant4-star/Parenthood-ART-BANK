@@ -450,7 +450,7 @@ export default function DonorsPage() {
     <>
       <PageTitle title="ART Donor Registry & Traceability" count={list.pagination ? `${list.pagination.total} registered donors` : undefined} subtitle="Statutory 4-tier traceability chain: UHID → manual donor ID → collection batch → vial IDs. Visible to ART Bank roles only." action={
         <div className="d-flex flex-wrap gap-2">
-          <button className="btn btn-outline-primary nl-btn-export" type="button" onClick={exportCsv}><Icon name="download" className="me-1" />Export CSV</button>
+          {superAdmin && <button className="btn btn-outline-primary nl-btn-export" type="button" onClick={exportCsv}><Icon name="download" className="me-1" />Export CSV</button>}
           {superAdmin && <button className="btn btn-outline-primary" type="button" onClick={() => setImporting(true)}><Icon name="file-earmark-spreadsheet" className="me-1" />Bulk import</button>}
           <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus-lg" className="me-1" />Register donor</button>
         </div>

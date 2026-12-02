@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, BloodPill, DataTable, Icon, IdTag, Modal, PageTitle, StockPill, statusLabel, useLoader, usePagedList } from "@/components/ui";
-import { loadAll } from "@/lib/api";
+import { downloadFile, loadAll } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
 import { MapStockVialModal } from "@/components/MapStockVialModal";
 import { CoupleCasesPanel } from "@/components/CoupleCases";
@@ -91,11 +91,17 @@ export default function VialsPage() {
   };
   const [mapped, setMapped] = useState(null);
   const list = usePagedList("/vials", { ...filters, q: filters.q.trim() });
-  const extras = useLoader(() => loadAll({ stock: "/stock", hospitals: ceo ? "/hospitals" : null }), [ceo]);
+  const extras = useLoader(() => loadAll({ stock: "/stock", hospitals: ceo ? "/hospitals" : null, chain: ceo ? "/reports/chain-stock" : null }), [ceo]);
   const records = useRecordModals(() => { list.reload(); extras.reload(); });
 
   const stock = extras.data?.results.stock?.data;
   const hospitals = extras.data?.results.hospitals?.data || [];
+  const chainRows = extras.data?.results.chain?.data?.hospitals || [];
+  const [exportError, setExportError] = useState("");
+  const exportChain = (mapped, filename) => {
+    setExportError("");
+    downloadFile(`/reports/chain-stock.csv${mapped ? `?mapped=${mapped}` : ""}`, filename).catch(error => setExportError(error.message));
+  };
   const hospitalName = id => hospitals.find(item => item.hospitalId === id)?.hospitalName || id || "—";
   const counts = new Map((stock?.byStatus || []).map(item => [item.status, item.count]));
   const count = (...statuses) => statuses.reduce((total, status) => total + (counts.get(status) || 0), 0);
@@ -103,7 +109,7 @@ export default function VialsPage() {
   const stats = isHospital
     ? [["Vials in your scope", inventoryTotal], ["Unused hospital stock", count("UNUSED_AT_HOSPITAL")], ["Mapped / used", count("MAPPED_USED")]]
     : ceo
-      ? [["Vials in linked hospitals", inventoryTotal], ["Dispatched", count("DISPATCHED")], ["Unused hospital stock", count("UNUSED_AT_HOSPITAL")], ["Mapped / used", count("MAPPED_USED")]]
+      ? [["Vials in linked hospitals", inventoryTotal], ["Linked hospitals / centres", chainRows.length], ["Unmapped", count("UNUSED_AT_HOSPITAL")], ["Mapped / used", count("MAPPED_USED")]]
       : [["Vials in scope", inventoryTotal], ["Available at ART Bank", count("RELEASED", "AVAILABLE_AT_ART_BANK")], ["At hospitals", count("DISPATCHED", "UNUSED_AT_HOSPITAL")], ["Mapped / used", count("MAPPED_USED")]];
   const statuses = ALL_STATUSES.filter(status => !isHospital || !["CREATED", "QUARANTINED", "RELEASED", "AVAILABLE_AT_ART_BANK"].includes(status));
   const locations = [...new Set([...list.records.map(vial => vial.currentLocation), filters.location].filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
@@ -128,6 +134,28 @@ export default function VialsPage() {
         <div className="row g-3 mb-4">
           {stats.map(([label, value]) => <div className={`col-6 col-xl-${isHospital ? 4 : 3}`} key={label}><div className="stat-card compact-stat"><div className="stat-label">{label}</div><div className="stat-value">{value}</div></div></div>)}
         </div>
+          {ceo && (
+            <div className="section-card mb-4">
+              <div className="card-head flex-wrap gap-2">
+                <strong>Stock by hospital and centre</strong>
+                <span className="ms-auto d-flex flex-wrap gap-2">
+                  <button className="btn btn-sm btn-primary" type="button" onClick={() => exportChain("", "linked-hospital-stock.csv")}><Icon name="download" className="me-1" />Export all</button>
+                  <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => exportChain("unmapped", "linked-hospital-unmapped-stock.csv")}>Unmapped CSV</button>
+                  <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => exportChain("mapped", "linked-hospital-mapped-stock.csv")}>Mapped CSV</button>
+                </span>
+              </div>
+              <Alert message={exportError} />
+              <DataTable headers={["Hospital", "Centre", "Unmapped", "Mapped / used", "Other", "Total"]} empty={extras.loading ? "Loading…" : "No hospitals are linked to this account yet."}>
+                {chainRows.map(row => (
+                  <tr key={`${row.hospitalId}-${row.centreId}`}>
+                    <td className="fw-semibold">{row.hospitalName}</td><td>{row.centreName}</td>
+                    <td><span className="nl-count">{row.unmapped}</span></td><td><span className="nl-count">{row.mapped}</span></td>
+                    <td className="text-secondary">{row.other}</td><td className="fw-semibold">{row.total}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            </div>
+          )}
         <div className="section-card inventory-card">
           <div className="inventory-toolbar">
             <div className="inventory-heading">

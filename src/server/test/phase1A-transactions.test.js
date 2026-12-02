@@ -1419,6 +1419,34 @@ test("chain CEO remains aggregate-only while hospital chain scope is unconfigure
   }
 });
 
+test("ART Bank Admin keeps the stock export only; audit log and full-data exports are Super Admin only", async () => {
+  for (const path of ["/api/audit", "/api/reports/donors.csv", "/api/reports/quarantine.csv", "/api/reports/utilization.csv", "/api/reports/export/csv", "/api/reports/export/pdf"]) {
+    const denied = await fetch(`${baseUrl}${path}`, { headers: { authorization: `Bearer ${bankToken}` } });
+    assert.equal(denied.status, 403, `${path} should be Super Admin only`);
+  }
+  const stock = await fetch(`${baseUrl}/api/reports/stock.csv`, { headers: { authorization: `Bearer ${bankToken}` } });
+  assert.equal(stock.status, 200);
+  assert.ok((await stock.text()).includes("Used / unused"));
+  const superAudit = await fetch(`${baseUrl}/api/audit`, { headers: { authorization: `Bearer ${superAdminToken}` } });
+  assert.equal(superAudit.status, 200);
+});
+
+test("chain stock breakdown and CSV are CEO-only and empty until hospitals are linked", async () => {
+  const [breakdown, csv, hospitalDenied, bankDenied] = await Promise.all([
+    request("/api/reports/chain-stock", chainCeoToken),
+    request("/api/reports/chain-stock.csv", chainCeoToken),
+    request("/api/reports/chain-stock", hospitalToken),
+    request("/api/reports/chain-stock.csv", bankToken)
+  ]);
+  assert.equal(breakdown.status, 200);
+  assert.equal(breakdown.body.data.available, false);
+  assert.deepEqual(breakdown.body.data.hospitals, []);
+  assert.equal(csv.status, 200);
+  assert.equal(csv.body.data.available, false);
+  assert.equal(hospitalDenied.status, 403);
+  assert.equal(bankDenied.status, 403);
+});
+
 test("hospital report applies date filters to its unused-vial total and rejects invalid dates", async () => {
   const historicalVial = await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId });
   await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId });

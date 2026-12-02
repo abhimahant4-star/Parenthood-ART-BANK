@@ -173,26 +173,23 @@ router.get(
         const dateFilter = {};
         if (fromDate) dateFilter.$gte = fromDate;
         if (toDate) dateFilter.$lte = toDate;
-        const orderFilter = {};
-        if (hospitalId) orderFilter.hospitalId = hospitalId;
-        if (centreId) orderFilter.centreId = centreId;
-        if (status) orderFilter.status = status;
-        if (Object.keys(dateFilter).length) orderFilter.createdAt = dateFilter;
         const vialFilter = {
           ...(hospitalId ? { hospitalId } : {}),
           ...(centreId ? { centreId } : {}),
           ...(Object.keys(dateFilter).length ? { createdAt: dateFilter } : {})
         };
-        const [vialCount, orderCount] = await Promise.all([
+        // CEOs follow their linked hospitals' stock (mapped vs unmapped); orders and dispatch are not shown to them.
+        const [vialCount, unmapped, mapped] = await Promise.all([
           Vial.countDocuments(withLinkedHospitalScope(vialFilter, scopes)),
-          Order.countDocuments(withLinkedHospitalScope(orderFilter, scopes))
+          Vial.countDocuments(withLinkedHospitalScope({ ...vialFilter, status: "UNUSED_AT_HOSPITAL" }, scopes)),
+          Vial.countDocuments(withLinkedHospitalScope({ ...vialFilter, status: "MAPPED_USED" }, scopes))
         ]);
         return res.json({
           success: true,
           data: {
             available: true,
             filters: { hospitalId: hospitalId || null, centreId: centreId || null, status: status || null, from: from || null, to: to || null },
-            summary: { branches: scopes.length, donors: null, batches: null, vials: vialCount, orders: orderCount, couples: null, declarations: null, signatures: null }
+            summary: { branches: scopes.length, vials: vialCount, unmapped, mapped }
           },
           message: "Linked hospital operational report generated successfully"
         });
@@ -403,6 +400,72 @@ router.get(
 
 
 // ======================================================
+// CHAIN CEO: stock of linked hospitals and centres, mapped vs unmapped
+// No donor, batch or couple details: hospital, centre, blood group, stock type and status only.
+// ======================================================
+const CHAIN_STATUS_GROUPS = { UNUSED_AT_HOSPITAL: "unmapped", MAPPED_USED: "mapped" };
+const chainVialNumber = vialId => { const match = String(vialId || "").match(/(\d+)$/); return match ? String(Number(match[1])) : ""; };
+
+async function chainScopeOrReply(req, res) {
+  const scopes = await getLinkedHospitalScopes(req.user.id);
+  if (!scopes.length) {
+    res.json({ success: true, data: { available: false, hospitals: [] }, message: "No hospital accounts are linked to this CEO" });
+    return null;
+  }
+  return scopes;
+}
+
+router.get("/chain-stock", requireAuth, allowRoles("CHAIN_CEO"), async (req, res) => {
+  try {
+    const scopes = await chainScopeOrReply(req, res);
+    if (!scopes) return;
+    const rows = await Vial.aggregate([
+      { $match: withLinkedHospitalScope({}, scopes) },
+      { $group: { _id: { hospitalId: "$hospitalId", centreId: "$centreId", status: "$status" }, count: { $sum: 1 } } }
+    ]);
+    const hospitals = scopes.map(scope => {
+      const counts = { unmapped: 0, mapped: 0, other: 0, total: 0 };
+      for (const row of rows) {
+        if (row._id.hospitalId !== scope.hospitalId || row._id.centreId !== scope.centreId) continue;
+        counts[CHAIN_STATUS_GROUPS[row._id.status] || "other"] += row.count;
+        counts.total += row.count;
+      }
+      return { ...scope, ...counts };
+    }).sort((a, b) => String(a.hospitalName).localeCompare(String(b.hospitalName)) || String(a.centreName).localeCompare(String(b.centreName)));
+    res.json({ success: true, data: { available: true, hospitals } });
+  } catch (error) {
+    res.status(500).json({ success: false, message: publicErrorMessage(error, "Failed to load linked hospital stock"), errorCode: "CHAIN_STOCK_ERROR" });
+  }
+});
+
+router.get("/chain-stock.csv", requireAuth, allowRoles("CHAIN_CEO"), async (req, res) => {
+  try {
+    const scopes = await chainScopeOrReply(req, res);
+    if (!scopes) return;
+    const filter = {};
+    if (req.query.mapped === "mapped") filter.status = "MAPPED_USED";
+    else if (req.query.mapped === "unmapped") filter.status = "UNUSED_AT_HOSPITAL";
+    const vials = await Vial.find(withLinkedHospitalScope(filter, scopes))
+      .select("vialId hospitalId centreId bloodGroup stockClassification status statusHistory")
+      .sort({ hospitalId: 1, centreId: 1, createdAt: -1 }).limit(EXPORT_ROW_LIMIT).lean();
+    const names = new Map(scopes.map(scope => [`${scope.hospitalId}\u0000${scope.centreId}`, scope]));
+    const records = vials.map(vial => {
+      const scope = names.get(`${vial.hospitalId}\u0000${vial.centreId}`) || {};
+      const mappedEvent = [...(vial.statusHistory || [])].reverse().find(event => event?.status === "MAPPED_USED");
+      return {
+        "Hospital": scope.hospitalName || vial.hospitalId, "Centre": scope.centreName || vial.centreId,
+        "Blood group": vial.bloodGroup, "Stock type": stockLabel(vial.stockClassification), "Vial": chainVialNumber(vial.vialId),
+        "Status": vial.status === "MAPPED_USED" ? "Mapped" : vial.status === "UNUSED_AT_HOSPITAL" ? "Unmapped" : String(vial.status || "").replaceAll("_", " ").toLowerCase(),
+        "Mapped on": mappedEvent?.at ? dateOnly(mappedEvent.at) : ""
+      };
+    });
+    await recordExport(req, "CSV", "CHAIN_STOCK_REPORT");
+    sendCsv(res, "linked-hospital-stock.csv", records, ["Hospital", "Centre", "Blood group", "Stock type", "Vial", "Status", "Mapped on"]);
+  } catch (error) {
+    res.status(500).json({ success: false, message: publicErrorMessage(error, "Failed to export linked hospital stock"), errorCode: "CHAIN_STOCK_EXPORT_ERROR" });
+  }
+});
+
 router.get("/stock.csv", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF", "HOSPITAL_USER"), async (req, res) => {
   try {
     const filter = {};
@@ -437,12 +500,7 @@ router.get("/stock.csv", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"
 router.get(
   "/export/csv",
   requireAuth,
-  allowRoles(
-    "SUPER_ADMIN",
-    "ART_BANK_ADMIN",
-    "ART_BANK_STAFF",
-    "HOSPITAL_USER"
-  ),
+  allowRoles("SUPER_ADMIN", "HOSPITAL_USER"),
   (req, res) => streamOrderExport(req, res, {
     errorCode: "CSV_EXPORT_ERROR",
     errorMessage: "Failed to export orders CSV"
@@ -457,12 +515,7 @@ router.get(
 router.get(
   "/export/excel",
   requireAuth,
-  allowRoles(
-    "SUPER_ADMIN",
-    "ART_BANK_ADMIN",
-    "ART_BANK_STAFF",
-    "HOSPITAL_USER"
-  ),
+  allowRoles("SUPER_ADMIN", "HOSPITAL_USER"),
   (req, res) => streamOrderExport(req, res, {
     bom: true,
     errorCode: "EXCEL_EXPORT_ERROR",
@@ -479,12 +532,7 @@ router.get(
 router.get(
   "/export/pdf",
   requireAuth,
-  allowRoles(
-    "SUPER_ADMIN",
-    "ART_BANK_ADMIN",
-    "ART_BANK_STAFF",
-    "HOSPITAL_USER"
-  ),
+  allowRoles("SUPER_ADMIN", "HOSPITAL_USER"),
   async (req, res) => {
     let orderCursor;
     try {
@@ -831,7 +879,6 @@ router.get(
 // ART Bank register exports: donor registry, quarantine ledger and utilization.
 // ======================================================
 
-const BANK_ROLES = ["SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF"];
 const EXPORT_ROW_LIMIT = 20000;
 const dateOnly = value => (value ? new Date(value).toISOString().slice(0, 10) : "");
 const stockLabel = value => (value === "KARYOTYPE_TESTED" ? "Karyotype tested" : value === "NORMAL_STOCK" ? "Normal stock" : "");
@@ -849,8 +896,9 @@ async function donorLookup(donorIds) {
   return new Map(donors.map(donor => [donor.donorId, donor]));
 }
 
+// Full-data exports (donor registry, quarantine ledger, utilization) are Super Admin only.
 function registerExport(path, entity, errorCode, build) {
-  router.get(path, requireAuth, allowRoles(...BANK_ROLES), async (req, res) => {
+  router.get(path, requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
     try {
       const { filename, rows, headers } = await build(req);
       await recordExport(req, "CSV", entity);
