@@ -1339,10 +1339,13 @@ test("donor and vial text search covers database records while retaining hospita
   assert.equal(donorSearch.body.pagination.total, 1);
   assert.equal(donorSearch.body.data[0].uhid, donor.uhid);
 
+  // Hospitals may search their own stock by the donor's UHID / Donor ID, but never see another centre's vials.
   const vialSearch = await request(`/api/vials?q=${encodeURIComponent(donor.uhid)}&limit=10`, hospitalToken);
   assert.equal(vialSearch.status, 200);
-  assert.equal(vialSearch.body.pagination.total, 0);
-  assert.equal(vialSearch.body.data.length, 0);
+  assert.equal(vialSearch.body.pagination.total, 1);
+  assert.deepEqual(vialSearch.body.data.map(vial => vial.vialId), [vialId]);
+  assert.equal(vialSearch.body.data[0].donorUhid, donor.uhid);
+  for (const field of ["donorId", "batchId", "statusHistory"]) assert.equal(Object.hasOwn(vialSearch.body.data[0], field), false);
   assert.equal(vialSearch.body.data.some(vial => vial.vialId === otherCentreVialId), false);
 });
 
@@ -1702,11 +1705,11 @@ test("user create, role/scope updates, password changes and forced logout are au
   assert.equal(event.newValues.hospitalId, hospitalId);
   assert.equal(event.newValues.centreId, centreId);
 
-  const password = await request(`/api/users/${encodeURIComponent(userId)}/password`, superAdminToken, "PUT", { password: "another-test-only-password" });
+  const password = await request(`/api/users/${encodeURIComponent(userId)}/password`, superAdminToken, "PUT", { password: "another-test-only-password-2" });
   assert.equal(password.status, 200);
   event = await AuditLog.findOne({ entityId: userId, action: "USER_PASSWORD_CHANGED" }).lean();
   assert.ok(event);
-  assert.equal(JSON.stringify(event).includes("another-test-only-password"), false);
+  assert.equal(JSON.stringify(event).includes("another-test-only-password-2"), false);
 
   const logout = await request(`/api/users/${encodeURIComponent(userId)}/force-logout`, superAdminToken, "POST", {});
   assert.equal(logout.status, 200);
