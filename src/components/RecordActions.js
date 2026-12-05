@@ -142,7 +142,7 @@ export function EditDonorModal({ donor, onClose, onSaved }) {
       <Alert message={error} />
       <form id="editDonorForm" className="row g-3" onSubmit={submit}>
         <Field {...fieldProps} label="Name (optional)" name="name" maxLength={160} />
-        <Field {...fieldProps} label="Manual donor ID" name="manualDonorId" required maxLength={50} />
+        <Field {...fieldProps} label="Donor ID" name="manualDonorId" required maxLength={50} />
         <Field {...fieldProps} label="Marital status" name="maritalStatus" required choices={[{ value: "MARRIED", label: "Married" }, { value: "UNMARRIED", label: "Unmarried" }]} />
         <Field {...fieldProps} label="Date of birth" name="dob" type="date" required />
         <Field {...fieldProps} label="Blood group" name="bloodGroup" required disabled={hasCollections} choices={BLOOD_GROUPS} hint={hasCollections ? "Locked because batch and vial IDs include the blood group." : undefined} />

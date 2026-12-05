@@ -8,7 +8,7 @@ import { useSession } from "@/components/SessionProvider";
 import { EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "@/components/CoupleFields";
 import { Alert, Badge, DataTable, Icon, IdTag, LoadMore, Modal, PageTitle, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment } from "@/lib/api";
-import { validUploadFile, vialCount } from "@/lib/format";
+import { formatDate, validUploadFile, vialCount } from "@/lib/format";
 
 const EMPTY_FORM = EMPTY_COUPLE_FORM;
 
@@ -253,7 +253,7 @@ export function CoupleCasesPanel({ embedded = false, onChanged }) {
             <tr key={couple.coupleId}>
               <td><IdTag value={couple.coupleId} icon="people" /></td>
               <td>{[couple.wife?.name, couple.husband?.name].filter(Boolean).join(" W/O ") || "—"}</td>
-              <td>{couple.createdAt ? new Date(couple.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—"}</td>
+              <td>{formatDate(couple.createdAt)}</td>
               <td>{(couple.mappedVialIds || []).length ? <span className="nl-count">{vialCount(couple.mappedVialIds)}</span> : <span className="text-secondary">None</span>}</td>
               <td><Badge status={couple.status} /></td>
               <td>

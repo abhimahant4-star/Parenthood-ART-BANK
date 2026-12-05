@@ -12,6 +12,8 @@ const Donor = require("../models/Donor");
 const Vial = require("../models/Vial");
 const DocumentType = require("../models/DocumentType");
 const { unsafeKeyIn } = require("../http/inputSafety");
+const { audit } = require("../services/recordAdminService");
+const { flexibleIdPattern } = require("../utils/flexibleSearch");
 const { withTransaction, RouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
 const { applyStaffAttachmentScope, applyHospitalAttachmentVisibility, applyAttachmentQueryFilters } = require("../services/attachmentPrivacyService");
@@ -21,6 +23,7 @@ const ALL_ROLES = [...BANK_ROLES, "HOSPITAL_USER"];
 const DEFAULT_DONOR_DOCUMENT_TYPES = ["Aadhar Card", "Blood Reports", "Declaration & Affidavits"];
 const documentTypeKey = name => String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
 const publicFile = file => ({ fileId: file.fileId, originalName: file.originalName, label: file.label, mimeType: file.mimeType, size: file.size });
+const DONOR_CATEGORIES = ["DONOR_DOCUMENT", "DONOR_AADHAAR"];
 const publicPackage = record => ({ ...record.toObject(), files: record.files.map(publicFile) });
 
 async function hospitalAttachmentFilter(user) {
@@ -37,6 +40,25 @@ async function hospitalAttachmentFilter(user) {
   ] };
 }
 
+const escapeRegex = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Matches package ID, label, case / batch / donor reference, hospital, centre and file names.
+// ART Bank roles can also find donor documents by the donor's UHID or manual Donor ID.
+async function withAttachmentSearch(filter, req) {
+  const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
+  if (!search) return filter;
+  const pattern = new RegExp(escapeRegex(search), "i");
+  const or = [
+    { attachmentId: pattern }, { label: pattern }, { relatedId: pattern }, { hospitalId: pattern },
+    { centreId: pattern }, { "files.label": pattern }, { "files.originalName": pattern }
+  ];
+  if (BANK_ROLES.includes(req.user.role)) {
+    const donors = await Donor.find({ $or: [{ uhid: pattern }, { manualDonorId: pattern }] }).select("donorId").limit(200).lean();
+    if (donors.length) or.push({ relatedId: { $in: donors.map(donor => donor.donorId) } });
+  }
+  return { $and: [filter, { $or: or }] };
+}
+
 router.get("/", requireAuth, allowRoles(...ALL_ROLES), async (req, res) => {
   try {
     const filter = applyStaffAttachmentScope({}, req.user);
@@ -46,16 +68,107 @@ router.get("/", requireAuth, allowRoles(...ALL_ROLES), async (req, res) => {
       Object.assign(filter, hospitalFilter);
     }
     applyAttachmentQueryFilters(filter, req.query);
+    // Search is added with $and so it can only narrow the role's visible packages, never widen them.
+    const query = await withAttachmentSearch(filter, req);
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 500);
     const skip = Math.min(Math.max(Number.parseInt(req.query.skip, 10) || 0, 0), 100000);
-    const [records, total] = await Promise.all([Attachment.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit), Attachment.countDocuments(filter)]);
-    res.json({ success: true, data: records.map(publicPackage), pagination: { skip, limit, total, hasMore: skip + records.length < total } });
+    const [records, total] = await Promise.all([Attachment.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit), Attachment.countDocuments(query)]);
+    // Donor documents and Aadhaar cards are linked by the internal donor reference; show the
+    // donor's manual Donor ID and UHID instead, so staff can see at a glance whose file it is.
+    const donorIds = [...new Set(records.filter(record => DONOR_CATEGORIES.includes(record.category)).map(record => record.relatedId).filter(Boolean))];
+    const donors = donorIds.length ? await Donor.find({ donorId: { $in: donorIds } }).select("donorId uhid manualDonorId").lean() : [];
+    const donorById = new Map(donors.map(donor => [donor.donorId, donor]));
+    const data = records.map(record => {
+      const item = publicPackage(record);
+      const donor = DONOR_CATEGORIES.includes(item.category) ? donorById.get(item.relatedId) : null;
+      return donor ? { ...item, donorManualId: donor.manualDonorId || "", donorUhid: donor.uhid || "" } : item;
+    });
+    res.json({ success: true, data, pagination: { skip, limit, total, hasMore: skip + records.length < total } });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to fetch attachments", errorCode: "ATTACHMENTS_FETCH_ERROR" });
   }
 });
 
 // Built-in donor document types followed by the ones staff have created.
+// ---------- Hospital: look up a donor of its own stock and their documents ----------
+// A hospital only ever sees donors whose vials were sent to its own centre, and only the donor's
+// Donor ID, UHID, blood group and physical details: never the name, Aadhaar or internal codes.
+const HOSPITAL_STOCK_STATUSES = ["DISPATCHED", "UNUSED_AT_HOSPITAL", "MAPPED_USED"];
+const DONOR_PROFILE_FIELDS = "donorId manualDonorId uhid bloodGroup height complexion eyeColour hairColour build";
+
+async function hospitalStockDonorIds(user) {
+  return Vial.distinct("donorId", { hospitalId: user.hospitalId, centreId: user.centreId, status: { $in: HOSPITAL_STOCK_STATUSES } });
+}
+
+async function hospitalDonorSummaries(user, donors) {
+  const donorIds = donors.map(donor => donor.donorId);
+  const [vialCounts, documentCounts] = await Promise.all([
+    Vial.aggregate([
+      { $match: { donorId: { $in: donorIds }, hospitalId: user.hospitalId, centreId: user.centreId, status: { $in: HOSPITAL_STOCK_STATUSES } } },
+      { $group: { _id: { donorId: "$donorId", status: "$status" }, count: { $sum: 1 } } }
+    ]),
+    Attachment.aggregate([
+      { $match: { relatedId: { $in: donorIds }, category: "DONOR_DOCUMENT", status: "SUBMITTED" } },
+      { $group: { _id: "$relatedId", packages: { $sum: 1 }, files: { $sum: { $size: "$files" } } } }
+    ])
+  ]);
+  const docs = new Map(documentCounts.map(row => [row._id, row]));
+  return donors.map(donor => {
+    const vials = { unused: 0, mapped: 0, total: 0 };
+    for (const row of vialCounts) {
+      if (row._id.donorId !== donor.donorId) continue;
+      if (row._id.status === "MAPPED_USED") vials.mapped += row.count; else vials.unused += row.count;
+      vials.total += row.count;
+    }
+    const { donorId, ...visible } = donor;
+    return { ...visible, key: donor.manualDonorId || donor.uhid, vials, documentFiles: docs.get(donorId)?.files || 0 };
+  });
+}
+
+function requireHospitalScope(req, res) {
+  if (req.user.hospitalId && req.user.centreId) return true;
+  res.status(403).json({ success: false, message: "Hospital account has no assigned hospital/centre", errorCode: "HOSPITAL_SCOPE_MISSING" });
+  return false;
+}
+
+router.get("/hospital-donors", requireAuth, allowRoles("HOSPITAL_USER"), async (req, res) => {
+  try {
+    if (!requireHospitalScope(req, res)) return;
+    const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 60) : "";
+    const filter = { donorId: { $in: await hospitalStockDonorIds(req.user) } };
+    if (search) {
+      const pattern = flexibleIdPattern(search);
+      filter.$or = [{ manualDonorId: pattern }, { uhid: pattern }];
+    }
+    const donors = await Donor.find(filter).select(DONOR_PROFILE_FIELDS).sort({ manualDonorId: 1 }).limit(50).lean();
+    res.json({ success: true, data: await hospitalDonorSummaries(req.user, donors) });
+  } catch (error) {
+    console.error("Hospital donor search failed", { errorName: error?.name });
+    res.status(500).json({ success: false, message: "Failed to search donors", errorCode: "HOSPITAL_DONOR_SEARCH_ERROR" });
+  }
+});
+
+// Donor IDs can contain "/", so the donor is passed as ?donor= rather than in the path.
+router.get("/hospital-donor", requireAuth, allowRoles("HOSPITAL_USER"), async (req, res) => {
+  try {
+    if (!requireHospitalScope(req, res)) return;
+    const key = typeof req.query.donor === "string" ? req.query.donor.trim().slice(0, 60) : "";
+    if (!key) return res.status(400).json({ success: false, message: "Donor ID or UHID is required", errorCode: "DONOR_REQUIRED" });
+    const exact = new RegExp(`^${escapeRegex(key)}$`, "i");
+    const donor = await Donor.findOne({ donorId: { $in: await hospitalStockDonorIds(req.user) }, $or: [{ manualDonorId: exact }, { uhid: exact }] }).select(DONOR_PROFILE_FIELDS).lean();
+    if (!donor) return res.status(404).json({ success: false, message: "No donor with this ID in your stock", errorCode: "DONOR_NOT_IN_STOCK" });
+    const [summary] = await hospitalDonorSummaries(req.user, [donor]);
+    const documents = await Attachment.find({ relatedId: donor.donorId, category: "DONOR_DOCUMENT", status: "SUBMITTED" }).sort({ createdAt: -1 });
+    res.json({ success: true, data: { donor: summary, documents: documents.map(record => {
+      const { relatedId, ...item } = publicPackage(record);
+      return { ...item, donorManualId: donor.manualDonorId || "", donorUhid: donor.uhid || "" };
+    }) } });
+  } catch (error) {
+    console.error("Hospital donor profile failed", { errorName: error?.name });
+    res.status(500).json({ success: false, message: "Failed to load donor profile", errorCode: "HOSPITAL_DONOR_PROFILE_ERROR" });
+  }
+});
+
 router.get("/document-types", requireAuth, allowRoles(...BANK_ROLES), async (req, res) => {
   try {
     const saved = await DocumentType.find({}).sort({ name: 1 }).select("name key").lean();
@@ -205,6 +318,68 @@ router.get("/:attachmentId/files/:fileId", requireAuth, allowRoles(...ALL_ROLES)
   } catch (error) {
     if (error.code === "ENOENT") return res.status(404).json({ success: false, message: "Attachment file is missing from private storage", errorCode: "ATTACHMENT_FILE_MISSING" });
     res.status(500).json({ success: false, message: "Failed to retrieve attachment", errorCode: "ATTACHMENT_DOWNLOAD_ERROR" });
+  }
+});
+
+// ---------- Super Admin: remove a wrong attachment ----------
+// The database change is saved first; the encrypted files are removed from disk only afterwards.
+async function removeStoredFiles(storageNames) {
+  for (const storageName of storageNames) {
+    await deletePrivateFile(storageName).catch(error => console.error("Could not remove attachment file", { errorName: error?.name }));
+  }
+}
+
+// Delete one file from a package. Removing the last file removes the whole package.
+router.delete("/:attachmentId/files/:fileId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
+  try {
+    const removed = [];
+    const result = await withTransaction(async session => {
+      const attachment = await Attachment.findOne({ attachmentId: req.params.attachmentId }).session(session);
+      if (!attachment) throw new RouteError(404, "Attachment package not found", "ATTACHMENT_NOT_FOUND");
+      const file = attachment.files.find(item => item.fileId === req.params.fileId);
+      if (!file) throw new RouteError(404, "Attachment file not found", "ATTACHMENT_FILE_NOT_FOUND");
+      removed.push(file.storageName);
+      const packageGone = attachment.files.length === 1;
+      if (packageGone) {
+        await Attachment.deleteOne({ _id: attachment._id }, { session });
+        await Batch.updateMany({ attachments: attachment._id }, { $pull: { attachments: attachment._id } }, { session });
+      } else {
+        await Attachment.updateOne({ _id: attachment._id }, { $pull: { files: { fileId: file.fileId } } }, { session });
+      }
+      await audit(req, session, packageGone ? "ATTACHMENT_DELETED" : "ATTACHMENT_FILE_DELETED", "Attachment", attachment.attachmentId,
+        packageGone ? "Attachment package deleted by Super Admin (last file removed)" : "Attachment file deleted by Super Admin",
+        { category: attachment.category, fileLabel: file.label || "", relatedId: attachment.relatedId || "" });
+      return { attachmentId: attachment.attachmentId, fileId: file.fileId, packageDeleted: packageGone };
+    });
+    await removeStoredFiles(removed);
+    res.json({ success: true, message: result.packageDeleted ? "File deleted; the package had no other files, so it was removed" : "File deleted", data: result });
+  } catch (error) {
+    if (error instanceof RouteError) return res.status(error.status).json({ success: false, message: error.message, errorCode: error.errorCode });
+    console.error("Attachment file delete failed", { errorName: error?.name });
+    res.status(500).json({ success: false, message: "Failed to delete the file", errorCode: "ATTACHMENT_DELETE_ERROR" });
+  }
+});
+
+// Delete a whole package and all of its files.
+router.delete("/:attachmentId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
+  try {
+    const removed = [];
+    const result = await withTransaction(async session => {
+      const attachment = await Attachment.findOne({ attachmentId: req.params.attachmentId }).session(session);
+      if (!attachment) throw new RouteError(404, "Attachment package not found", "ATTACHMENT_NOT_FOUND");
+      removed.push(...attachment.files.map(file => file.storageName));
+      await Attachment.deleteOne({ _id: attachment._id }, { session });
+      await Batch.updateMany({ attachments: attachment._id }, { $pull: { attachments: attachment._id } }, { session });
+      await audit(req, session, "ATTACHMENT_DELETED", "Attachment", attachment.attachmentId, "Attachment package deleted by Super Admin",
+        { category: attachment.category, files: attachment.files.length, relatedId: attachment.relatedId || "" });
+      return { attachmentId: attachment.attachmentId, filesDeleted: attachment.files.length };
+    });
+    await removeStoredFiles(removed);
+    res.json({ success: true, message: "Attachment package deleted", data: result });
+  } catch (error) {
+    if (error instanceof RouteError) return res.status(error.status).json({ success: false, message: error.message, errorCode: error.errorCode });
+    console.error("Attachment delete failed", { errorName: error?.name });
+    res.status(500).json({ success: false, message: "Failed to delete the attachment", errorCode: "ATTACHMENT_DELETE_ERROR" });
   }
 });
 

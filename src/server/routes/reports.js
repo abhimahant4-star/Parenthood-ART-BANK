@@ -922,7 +922,7 @@ registerExport("/donors.csv", "DONOR_REGISTRY_REPORT", "DONOR_EXPORT_ERROR", asy
     }
     const screening = donor.screening || {};
     return {
-      "UHID": donor.uhid || donor.donorId, "Manual donor ID": donor.manualDonorId, "Legal name": donor.name,
+      "UHID": donor.uhid || donor.donorId, "Donor ID": donor.manualDonorId, "Legal name": donor.name,
       "Date of birth": dateOnly(donor.dob), "Age": age, "Marital status": donor.maritalStatus, "Blood group": donor.bloodGroup,
       "Status": donor.status || "Active", "Aadhaar (masked)": donor.aadhaarMasked,
       "Height": donor.height, "Complexion": donor.complexion, "Eye colour": donor.eyeColour, "Hair colour": donor.hairColour, "Build": donor.build,
@@ -939,12 +939,12 @@ registerExport("/quarantine.csv", "QUARANTINE_LEDGER_REPORT", "QUARANTINE_EXPORT
   const batches = await Batch.find(bloodGroupFilter(req.query)).sort({ collectionAt: -1 }).limit(EXPORT_ROW_LIMIT).lean();
   const donors = await donorLookup(batches.map(batch => batch.donor?.donorId));
   const now = Date.now();
-  const headers = ["Batch ID", "UHID", "Manual donor ID", "Blood group", "Stock type", "Vials", "Collection date", "Quarantine start", "Quarantine end", "Days remaining", "Release status", "Approved by"];
+  const headers = ["Batch ID", "UHID", "Donor ID", "Blood group", "Stock type", "Vials", "Collection date", "Quarantine start", "Quarantine end", "Days remaining", "Release status", "Approved by"];
   const rows = batches.map(batch => {
     const donor = donors.get(batch.donor?.donorId) || {};
     const end = batch.quarantineEnd ? new Date(batch.quarantineEnd).getTime() : null;
     return {
-      "Batch ID": batch.batchId, "UHID": donor.uhid || batch.donor?.donorId, "Manual donor ID": donor.manualDonorId,
+      "Batch ID": batch.batchId, "UHID": donor.uhid || batch.donor?.donorId, "Donor ID": donor.manualDonorId,
       "Blood group": batch.bloodGroup, "Stock type": stockLabel(batch.stockClassification), "Vials": batch.vialCount,
       "Collection date": dateOnly(batch.collectionAt), "Quarantine start": dateOnly(batch.quarantineStart), "Quarantine end": dateOnly(batch.quarantineEnd),
       "Days remaining": end === null ? "" : Math.max(0, Math.ceil((end - now) / 86400000)), "Release status": batch.releaseStatus, "Approved by": batch.approvedBy
@@ -956,12 +956,12 @@ registerExport("/quarantine.csv", "QUARANTINE_LEDGER_REPORT", "QUARANTINE_EXPORT
 registerExport("/utilization.csv", "UTILIZATION_REPORT", "UTILIZATION_EXPORT_ERROR", async req => {
   const vials = await Vial.find({ status: "MAPPED_USED", ...bloodGroupFilter(req.query) }).sort({ updatedAt: -1 }).limit(EXPORT_ROW_LIMIT).lean();
   const donors = await donorLookup(vials.map(vial => vial.donorId));
-  const headers = ["Batch ID", "Vial", "UHID", "Manual donor ID", "Blood group", "Stock type", "Hospital", "Centre", "Couple case", "Mapped on", "Mapped by"];
+  const headers = ["Batch ID", "Vial", "UHID", "Donor ID", "Blood group", "Stock type", "Hospital", "Centre", "Couple case", "Mapped on", "Mapped by"];
   const rows = vials.map(vial => {
     const donor = donors.get(vial.donorId) || {};
     const mapped = [...(vial.statusHistory || [])].reverse().find(entry => entry?.status === "MAPPED_USED") || {};
     return {
-      "Batch ID": vial.batchId, "Vial": String(vial.vialId || "").match(/(\d+)$/) ? String(Number(String(vial.vialId).match(/(\d+)$/)[1])) : "", "UHID": donor.uhid || vial.donorId, "Manual donor ID": donor.manualDonorId,
+      "Batch ID": vial.batchId, "Vial": String(vial.vialId || "").match(/(\d+)$/) ? String(Number(String(vial.vialId).match(/(\d+)$/)[1])) : "", "UHID": donor.uhid || vial.donorId, "Donor ID": donor.manualDonorId,
       "Blood group": vial.bloodGroup, "Stock type": stockLabel(vial.stockClassification), "Hospital": vial.hospitalId, "Centre": vial.centreId,
       "Couple case": mapped.coupleId, "Mapped on": dateOnly(mapped.at), "Mapped by": mapped.by
     };

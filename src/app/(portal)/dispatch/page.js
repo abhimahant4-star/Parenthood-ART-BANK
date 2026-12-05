@@ -61,6 +61,7 @@ function OrderId({ id }) {
 function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
   const [scope, setScope] = useState(scopes[0] ? `${scopes[0].hospitalId}|${scopes[0].centreId}` : "");
   const [search, setSearch] = useState("");
+  const [scopeSearch, setScopeSearch] = useState("");
   const [donorId, setDonorId] = useState("");
   const [bloodGroup, setBloodGroup] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -68,6 +69,9 @@ function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const scopeKey = item => `${item.hospitalId}|${item.centreId}`;
+  const scopeQuery = scopeSearch.trim().toLowerCase();
+  const matchingScopes = scopes.filter(item => !scopeQuery || scopeKey(item) === scope || `${item.hospitalName} ${item.centreName} ${item.hospitalId} ${item.centreId}`.toLowerCase().includes(scopeQuery));
   const query = search.trim().toLowerCase();
   const matching = donors.filter(donor => `${donor.donorId} ${donor.uhid || ""} ${donor.manualDonorId || ""} ${donor.name || ""}`.toLowerCase().includes(query) || donor.donorId === donorId);
   const donor = donors.find(item => item.donorId === donorId);
@@ -113,9 +117,18 @@ function BankDispatchModal({ scopes, donors, onClose, onCreated }) {
       <form id="bankDispatchForm" className="row g-3 bank-dispatch-form" onSubmit={submit}>
         <div className="col-12">
           <label className="form-label" htmlFor="bankScope"><Icon name="hospital" />Hospital / centre</label>
+          <input className="form-control mb-2" type="search" autoComplete="off" aria-label="Search hospital or centre" placeholder="Search hospital or centre name" value={scopeSearch}
+            onChange={event => {
+              const text = event.target.value;
+              setScopeSearch(text);
+              const typed = text.trim().toLowerCase();
+              const first = scopes.find(item => typed && `${item.hospitalName} ${item.centreName} ${item.hospitalId} ${item.centreId}`.toLowerCase().includes(typed));
+              if (first) setScope(scopeKey(first));
+            }} />
           <select id="bankScope" className="form-select" required value={scope} onChange={event => setScope(event.target.value)}>
-            {scopes.map(item => <option key={`${item.hospitalId}|${item.centreId}`} value={`${item.hospitalId}|${item.centreId}`}>{item.hospitalName} — {item.centreName} ({item.centreId})</option>)}
+            {matchingScopes.map(item => <option key={scopeKey(item)} value={scopeKey(item)}>{item.hospitalName} — {item.centreName} ({item.centreId})</option>)}
           </select>
+          {scopeQuery && <div className="small text-secondary mt-1">{matchingScopes.length} of {scopes.length} hospital / centre{scopes.length === 1 ? "" : "s"} shown</div>}
         </div>
         <div className="col-12">
           <label className="form-label" htmlFor="bankDonorSearch">Search available donors</label>

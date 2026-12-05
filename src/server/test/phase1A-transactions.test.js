@@ -1895,3 +1895,172 @@ test("self logout revokes its current token transactionally without clearing a n
   assert.equal(legacyTokenUse.status, 401);
   assert.equal(legacyTokenUse.body.errorCode, "SESSION_REVOKED");
 });
+
+test("document search only narrows each role's visible packages", async () => {
+  const marker = `SEARCHDOC${crypto.randomUUID().slice(0, 8)}`;
+  const visible = `TEST-ATTACH-SEARCH-${runId}-${crypto.randomUUID()}`;
+  const otherCentre = `TEST-ATTACH-SEARCH-OTHER-${runId}-${crypto.randomUUID()}`;
+  tracked.attachments.push(visible, otherCentre);
+  const file = name => ({ fileId: crypto.randomUUID(), originalName: `${name}.pdf`, label: name, storageName: `${crypto.randomUUID()}.enc`, mimeType: "application/pdf", size: 10 });
+  await Attachment.create([
+    { attachmentId: visible, hospitalId, centreId, category: "BANK_DOCUMENT", label: `Report ${marker}`, status: "SUBMITTED", files: [file("Report")] },
+    { attachmentId: otherCentre, hospitalId, centreId: `${centreId}-OTHER`, category: "BANK_DOCUMENT", label: `Report ${marker}`, status: "SUBMITTED", files: [file("Report")] }
+  ]);
+
+  const bank = await request(`/api/attachments?q=${encodeURIComponent(marker)}`, superAdminToken);
+  assert.equal(bank.status, 200);
+  assert.deepEqual(bank.body.data.map(item => item.attachmentId).sort(), [visible, otherCentre].sort());
+
+  const hospital = await request(`/api/attachments?q=${encodeURIComponent(marker)}`, hospitalToken);
+  assert.equal(hospital.status, 200);
+  assert.deepEqual(hospital.body.data.map(item => item.attachmentId), [visible]);
+
+  const none = await request(`/api/attachments?q=${encodeURIComponent(`${marker}-nothing`)}`, superAdminToken);
+  assert.equal(none.body.data.length, 0);
+});
+
+test("only Super Admin can delete an attachment file or package, and stored files are removed", async () => {
+  const { storePrivateFile, readPrivateFile } = require("../middleware/privateUpload");
+  const storedA = await storePrivateFile(Buffer.from("%PDF-1.4 a"));
+  const storedB = await storePrivateFile(Buffer.from("%PDF-1.4 b"));
+  const attachmentId = `TEST-ATTACH-DELETE-${runId}-${crypto.randomUUID()}`;
+  tracked.attachments.push(attachmentId);
+  const fileA = { fileId: crypto.randomUUID(), originalName: "wrong.pdf", label: "Wrong file", storageName: storedA, mimeType: "application/pdf", size: 10 };
+  const fileB = { fileId: crypto.randomUUID(), originalName: "right.pdf", label: "Right file", storageName: storedB, mimeType: "application/pdf", size: 10 };
+  await Attachment.create({ attachmentId, hospitalId: "ART_BANK", centreId: "ART_BANK", category: "BANK_DOCUMENT", label: "Delete test", status: "DRAFT", files: [fileA, fileB] });
+
+  for (const token of [bankToken, hospitalToken]) {
+    const denied = await request(`/api/attachments/${attachmentId}/files/${fileA.fileId}`, token, "DELETE");
+    assert.equal(denied.status, 403);
+  }
+
+  const one = await request(`/api/attachments/${attachmentId}/files/${fileA.fileId}`, superAdminToken, "DELETE");
+  assert.equal(one.status, 200);
+  assert.equal(one.body.data.packageDeleted, false);
+  assert.deepEqual((await Attachment.findOne({ attachmentId })).files.map(item => item.fileId), [fileB.fileId]);
+  await assert.rejects(() => readPrivateFile(storedA), error => error.code === "ENOENT");
+
+  // Removing the last file removes the whole package.
+  const last = await request(`/api/attachments/${attachmentId}/files/${fileB.fileId}`, superAdminToken, "DELETE");
+  assert.equal(last.status, 200);
+  assert.equal(last.body.data.packageDeleted, true);
+  assert.equal(await Attachment.countDocuments({ attachmentId }), 0);
+  await assert.rejects(() => readPrivateFile(storedB), error => error.code === "ENOENT");
+
+  const gone = await request(`/api/attachments/${attachmentId}`, superAdminToken, "DELETE");
+  assert.equal(gone.status, 404);
+  const audit = await AuditLog.findOne({ action: "ATTACHMENT_DELETED", entityId: attachmentId }).lean();
+  assert.ok(audit);
+  tracked.auditIds.push(audit._id);
+});
+
+test("ART Bank manual declaration edit creates a new audited version and masks Aadhaar", async () => {
+  const Declaration = require("../models/Declaration");
+  const DeclarationVersion = require("../models/DeclarationVersion");
+  const Signature = require("../models/Signature");
+  const declarationId = `TEST-DECL-EDIT-${runId}-${crypto.randomUUID().slice(0, 8)}`;
+  const signedId = `${declarationId}-SIGNED`;
+  const base = {
+    coupleId: `TEST-COUPLE-${runId}`, hospitalId, centreId, declarationType: "ART_BANK", confirmations: { detailsVerified: true }, status: "SUBMITTED",
+    declarationData: { registrationId: "B-ve/0000", sampleId: "", patientName: "Seema", aadhaarMasked: "95••••••••15",
+      wife: { name: "Seema", idType: "Aadhaar", idNumber: "62••••••••11" }, husband: { name: "Naresh", idType: "Aadhaar", idNumber: "55••••••••07" } }
+  };
+  await Declaration.create([{ ...base, declarationId }, { ...base, declarationId: signedId }]);
+  try {
+    const body = { reason: "Husband Aadhaar entered wrongly", husband: { idType: "Aadhaar", idNumber: "123456789012" }, registrationId: "B-ve/0001" };
+    for (const token of [staffToken, hospitalToken]) {
+      const denied = await request(`/api/declarations/${declarationId}/details`, token, "PUT", body);
+      assert.equal(denied.status, 403);
+    }
+    const unknownField = await request(`/api/declarations/${declarationId}/details`, superAdminToken, "PUT", { reason: "test", status: "APPROVED" });
+    assert.equal(unknownField.status, 400);
+    assert.equal(unknownField.body.errorCode, "INVALID_DECLARATION_EDIT");
+
+    const edited = await request(`/api/declarations/${declarationId}/details`, bankToken, "PUT", body);
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal(edited.body.data.currentVersion, 2);
+    const saved = await Declaration.findOne({ declarationId }).lean();
+    assert.equal(saved.declarationData.registrationId, "B-ve/0001");
+    assert.equal(saved.declarationData.husband.idNumber, "12••••••••12");
+    assert.equal(saved.declarationData.husband.name, "Naresh");
+    assert.equal(JSON.stringify(saved).includes("123456789012"), false);
+    assert.equal(saved.status, "SUBMITTED");
+    const versions = await DeclarationVersion.find({ declarationId }).sort({ version: 1 }).lean();
+    assert.deepEqual(versions.map(item => item.version), [1, 2]);
+    assert.equal(versions[0].declarationData.registrationId, "B-ve/0000");
+    const audit = await AuditLog.findOne({ action: "DECLARATION_EDITED", entityId: declarationId }).lean();
+    assert.ok(audit);
+    tracked.auditIds.push(audit._id);
+
+    await Signature.collection.insertOne({ signatureId: `TEST-SIG-${runId}-${crypto.randomUUID()}`, declarationId: signedId, valid: true, declarationVersion: 1 });
+    const signed = await request(`/api/declarations/${signedId}/details`, superAdminToken, "PUT", { reason: "test", registrationId: "X" });
+    assert.equal(signed.status, 409);
+    assert.equal(signed.body.errorCode, "DECLARATION_SIGNED");
+  } finally {
+    await Declaration.deleteMany({ declarationId: { $in: [declarationId, signedId] } });
+    await DeclarationVersion.collection.deleteMany({ declarationId: { $in: [declarationId, signedId] } }); // versions are immutable through the model
+    await Signature.collection.deleteMany({ declarationId: signedId });
+  }
+});
+
+test("donor documents and Aadhaar packages show the donor's Donor ID and UHID", async () => {
+  const donor = await createDonor();
+  const manualDonorId = `DOC-${crypto.randomUUID().slice(0, 10)}`;
+  tracked.manualDonorIds.push(manualDonorId);
+  await Donor.updateOne({ donorId: donor.donorId }, { $set: { manualDonorId, uhid: `U${crypto.randomUUID().slice(0, 6).toUpperCase()}` } });
+  const fresh = await Donor.findOne({ donorId: donor.donorId }).lean();
+  const ids = [`TEST-ATTACH-DONORDOC-${runId}-${crypto.randomUUID()}`, `TEST-ATTACH-DONORAAD-${runId}-${crypto.randomUUID()}`];
+  tracked.attachments.push(...ids);
+  const file = { fileId: crypto.randomUUID(), originalName: "a.pdf", label: "Blood Reports", storageName: `${crypto.randomUUID()}.enc`, mimeType: "application/pdf", size: 10 };
+  await Attachment.create([
+    { attachmentId: ids[0], hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donor.donorId, category: "DONOR_DOCUMENT", label: "Blood Reports", status: "SUBMITTED", files: [file] },
+    { attachmentId: ids[1], hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donor.donorId, category: "DONOR_AADHAAR", label: "Aadhaar", status: "DRAFT", files: [{ ...file, fileId: crypto.randomUUID() }] }
+  ]);
+  const response = await request(`/api/attachments?q=${encodeURIComponent(manualDonorId)}`, superAdminToken);
+  assert.equal(response.status, 200);
+  const byId = new Map(response.body.data.map(item => [item.attachmentId, item]));
+  for (const id of ids) {
+    assert.equal(byId.get(id)?.donorManualId, manualDonorId);
+    assert.equal(byId.get(id)?.donorUhid, fresh.uhid);
+  }
+});
+
+test("hospital donor lookup shows only donors in its own stock, without name, Aadhaar or internal codes", async () => {
+  const inStock = await createDonor();
+  const notInStock = await createDonor();
+  const manualIn = `HD-${crypto.randomUUID().slice(0, 8)}`;
+  const manualOut = `HD-${crypto.randomUUID().slice(0, 8)}`;
+  tracked.manualDonorIds.push(manualIn, manualOut);
+  await Donor.updateOne({ donorId: inStock.donorId }, { $set: { manualDonorId: manualIn, name: "Secret Name", aadhaarMasked: "12••••••••34", bloodGroup: "B-" } });
+  await Donor.updateOne({ donorId: notInStock.donorId }, { $set: { manualDonorId: manualOut } });
+  await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId, donorId: inStock.donorId });
+  await createVial({ status: "AVAILABLE_AT_ART_BANK", donorId: notInStock.donorId });
+  const docId = `TEST-ATTACH-HDONOR-${runId}-${crypto.randomUUID()}`;
+  const aadhaarId = `TEST-ATTACH-HDONORAAD-${runId}-${crypto.randomUUID()}`;
+  tracked.attachments.push(docId, aadhaarId);
+  const file = label => ({ fileId: crypto.randomUUID(), originalName: `${label}.pdf`, label, storageName: `${crypto.randomUUID()}.enc`, mimeType: "application/pdf", size: 10 });
+  await Attachment.create([
+    { attachmentId: docId, hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: inStock.donorId, category: "DONOR_DOCUMENT", label: "Blood Reports", status: "SUBMITTED", files: [file("Blood Reports")] },
+    { attachmentId: aadhaarId, hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: inStock.donorId, category: "DONOR_AADHAAR", label: "Aadhaar", status: "SUBMITTED", files: [file("Aadhaar card")] }
+  ]);
+
+  const search = await request(`/api/attachments/hospital-donors?q=${encodeURIComponent(manualIn)}`, hospitalToken);
+  assert.equal(search.status, 200);
+  assert.equal(search.body.data.length, 1);
+  assert.equal(search.body.data[0].manualDonorId, manualIn);
+  assert.equal(search.body.data[0].documentFiles, 1);
+  const outside = await request(`/api/attachments/hospital-donors?q=${encodeURIComponent(manualOut)}`, hospitalToken);
+  assert.equal(outside.body.data.length, 0);
+
+  const profile = await request(`/api/attachments/hospital-donor?donor=${encodeURIComponent(manualIn)}`, hospitalToken);
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.data.donor.bloodGroup, "B-");
+  assert.deepEqual(profile.body.data.documents.map(item => item.attachmentId), [docId]);
+  const text = JSON.stringify(profile.body) + JSON.stringify(search.body);
+  for (const secret of ["Secret Name", "12••••••••34", inStock.donorId]) assert.equal(text.includes(secret), false, `must not expose ${secret}`);
+
+  const notMine = await request(`/api/attachments/hospital-donor?donor=${encodeURIComponent(manualOut)}`, hospitalToken);
+  assert.equal(notMine.status, 404);
+  const bankDenied = await request(`/api/attachments/hospital-donors?q=x`, bankToken);
+  assert.equal(bankDenied.status, 403);
+});

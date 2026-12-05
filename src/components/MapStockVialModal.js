@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "./CoupleFields";
 import { Alert, Icon, Modal } from "./ui";
 import { apiRequest, loadAll } from "@/lib/api";
-import { validUploadFile } from "@/lib/format";
+import { formatDate, validUploadFile } from "@/lib/format";
 
 const donorKey = vial => vial?.donorUhid || vial?.donorManualId || "";
 const stockLabel = value => (value === "KARYOTYPE_TESTED" ? "Karyotype tested" : value === "NORMAL_STOCK" ? "Normal stock" : "Not specified");
@@ -101,7 +101,7 @@ export function MapStockVialModal({ vial, user, onClose, onSaved }) {
     }))
     .sort((a, b) => Number(a.disabled) - Number(b.disabled) || (b.created?.getTime() || 0) - (a.created?.getTime() || 0));
   const shown = typed ? choices.filter(choice => `${choice.value} ${choice.names}`.toLowerCase().includes(typed)) : choices;
-  const createdLabel = date => (date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
+  const createdLabel = date => formatDate(date);
 
   return (
     <Modal title="Map donor to couple" onClose={createdId ? () => onSaved(createdId) : onClose} footer={<>

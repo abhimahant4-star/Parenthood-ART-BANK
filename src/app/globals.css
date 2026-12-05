@@ -263,23 +263,14 @@ a{text-decoration:none}
 .declaration-preview-note{margin:12px 0 0;padding:9px 11px;border:1px solid #ead7a9;border-radius:6px;background:#fff8e8;color:#6c5727;font-size:11px}
 .form-check{margin-bottom:7px}
 @media print{
-  @page{size:A4;margin:18mm}
+  /* One A4 page, edge to edge, so the letterhead bands reach the paper edges. */
+  @page{size:A4;margin:0}
   html,body{width:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;background:#fff!important}
   body *{visibility:hidden!important}
-  .declaration-paper,.declaration-paper *{visibility:visible!important}
-  #workflowModal,.modal,.modal-dialog,.modal-content,.modal-body{position:static!important;display:block!important;transform:none!important;overflow:visible!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;border:0!important;box-shadow:none!important;background:#fff!important}
-  .modal-header,.modal-footer,.modal-backdrop{display:none!important}
-  .declaration-paper{position:absolute!important;inset:0!important;width:100%!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;max-width:none!important;color:#111!important;font-size:12pt;line-height:1.6;background:#fff!important}
-  .declaration-paper h4{color:#123b5d!important}
-  .declaration-sample-table{font-size:8pt}
-  .declaration-sample-table th,.declaration-sample-table td{padding:4px 2px!important}
-  .declaration-report{width:100%!important;max-width:none!important;padding:4mm 2mm!important;font:10pt Arial,Helvetica,sans-serif!important;line-height:1.45!important}
-  .declaration-report-title{font-size:10pt!important;color:#000!important}
-  .declaration-report-table-wrap{overflow:visible!important}
-  .declaration-report-table{min-width:0!important}
-  .declaration-report-table th,.declaration-report-table td{font-size:8pt!important;padding:4px 2px!important}
-  .declaration-report-notes,.declaration-report-vials,.declaration-report .declaration-statement{font-size:8pt!important}
-  .declaration-preview-note{display:none!important}
+  .decl-sheet,.decl-sheet *{visibility:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #workflowModal,.modal,.modal-dialog,.modal-content,.modal-body,.decl-sheet-frame{position:static!important;display:block!important;transform:none!important;overflow:visible!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;background:#fff!important}
+  .modal-header,.modal-footer,.modal-backdrop,.decl-download-hint{display:none!important}
+  .decl-sheet{position:absolute!important;top:0!important;left:0!important;margin:0!important;box-shadow:none!important;border-radius:0!important}
 }
 @media(max-width:575px){
   .page-content{padding:16px}
@@ -1044,3 +1035,123 @@ body{background:#f8fafc}
 .stock-tab.is-active{background:var(--pb-navy,#0b1f3a);color:#fff}
 .stock-tab-count{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;border-radius:999px;background:rgba(148,163,184,.25);font-size:11px}
 .stock-tab.is-active .stock-tab-count{background:rgba(255,255,255,.18)}
+
+/* One font across the whole software: the system UI font (Segoe UI on Windows), then Arial / Helvetica.
+   Overrides every earlier font choice, including headings and ID codes. Icons keep their own icon font
+   because bootstrap-icons sets it on ::before with !important. */
+:root{
+  --app-font:system-ui,-apple-system,"Segoe UI",Arial,Helvetica,sans-serif;
+  --pb-font-ui:var(--app-font);
+  --pb-font-heading:var(--app-font);
+  --pb-font-display:var(--app-font);
+}
+*{font-family:var(--app-font)!important}
+
+/* ---------- Declaration on A4, with or without letterhead ---------- */
+.decl-document-modal .modal-dialog{max-width:min(990px,96vw)}
+.decl-sheet-frame{overflow:auto;padding:16px;border-radius:10px;background:#e7ecf2}
+.decl-sheet{position:relative;width:210mm;min-height:297mm;margin:0 auto;overflow:hidden;background:#fff;color:#000;box-shadow:0 6px 24px rgba(15,23,42,.18)}
+/* Same space in both modes: "without letterhead" leaves it blank for pre-printed letterhead paper. */
+.decl-sheet-body{position:relative;z-index:1;padding:50mm 12mm 33mm}
+.decl-sheet .declaration-report{width:auto;max-width:none;margin:0;padding:0;font:10pt Arial,Helvetica,sans-serif;line-height:1.45}
+.decl-sheet .declaration-report-title{font-size:10.5pt}
+.decl-sheet .declaration-report-table-wrap{overflow:visible}
+.decl-sheet .declaration-report-table{min-width:0}
+.decl-sheet .declaration-report-table th,.decl-sheet .declaration-report-table td{font-size:8pt;padding:4px 2px}
+.decl-sheet .declaration-report-table td{height:auto;padding-top:6px;padding-bottom:6px}
+.decl-sheet .declaration-report-notes{font-size:8pt}
+.decl-sheet .declaration-report-signatures{font-size:8.5pt}
+/* The declaration keeps Arial (as on the client sample), overriding the app-wide font. */
+.declaration-paper,.declaration-paper *{font-family:Arial,Helvetica,sans-serif!important}
+/* Inside the A4 sheet the declaration is see-through so the letterhead watermark shows behind it. */
+.decl-sheet .declaration-paper{background:transparent!important;box-shadow:none!important;border:0!important}
+.decl-sheet .declaration-report-sample-id>span:first-child{white-space:nowrap}
+.decl-sheet .declaration-report-table th,.decl-sheet .declaration-report-table td{background:transparent!important}
+.document-linked{display:flex;flex-direction:column;gap:4px;min-width:0}
+.document-linked-kind{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748b}
+.lh-page{position:absolute;inset:0;z-index:0;display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
+.decl-sheet .declaration-report-header{line-height:1.6;padding-bottom:8px}
+.decl-sheet .declaration-report-title{margin:8px 0 12px!important}
+.decl-sheet .declaration-report-notes{line-height:1.6;margin-top:10px}
+/* Exactly one A4 page: the letterhead never stretches; the declaration is set compactly to fit
+   between the letterhead header (~46 mm) and the bottom wave (~31 mm). */
+.decl-sheet{height:297mm;min-height:0}
+.lh-page{height:297mm}
+.decl-sheet-body{padding:49mm 12mm 0}
+.decl-sheet .declaration-report{font-size:9.5pt;line-height:1.4}
+.decl-sheet .declaration-report-header{line-height:1.45;padding-bottom:6px;gap:12px}
+.decl-sheet .declaration-report-title{font-size:10pt;margin:6px 0 8px!important}
+.decl-sheet .declaration-report-recipient p{line-height:1.4}
+.decl-sheet .declaration-intro{margin:6px 0 6px!important;font-size:10pt}
+.decl-sheet .declaration-report-table th{height:auto;padding:4px 2px!important;font-size:7.5pt}
+.decl-sheet .declaration-report-table td{font-size:7.5pt;padding:4px 2px!important}
+.decl-sheet .declaration-report-patient{line-height:1.35!important;padding:4px 3px!important}
+.decl-sheet .declaration-report-id-proof{margin-top:5px}
+.decl-sheet .declaration-report-notes{font-size:7.5pt;line-height:1.45;margin-top:8px}
+.decl-sheet .declaration-report-signatures{margin-top:6px;font-size:8pt}
+.decl-sheet .declaration-report-signature-space{height:22px}
+/* Balanced spacing for the real letterhead: start below the logo, end above the bottom wave. */
+.decl-sheet-body{padding-top:57mm}
+.decl-sheet .declaration-report{font-size:10pt;line-height:1.5}
+.decl-sheet .declaration-report-header{line-height:1.6;padding-bottom:8px}
+.decl-sheet .declaration-report-title{margin:10px 0 12px!important}
+.decl-sheet .declaration-report-recipient p{line-height:1.5}
+.decl-sheet .declaration-intro{margin:10px 0 8px!important}
+.decl-sheet .declaration-report-table th{padding:6px 3px!important;font-size:8pt}
+.decl-sheet .declaration-report-table td{padding:8px 3px!important;font-size:8pt}
+.decl-sheet .declaration-report-patient{line-height:1.6!important;padding:8px 4px!important}
+.decl-sheet .declaration-report-id-proof{margin-top:9px}
+.decl-sheet .declaration-report-notes{font-size:8pt;line-height:1.75;margin-top:12px}
+.decl-sheet .declaration-report-signatures{margin-top:14px;font-size:8.5pt}
+.decl-sheet .declaration-report-signature-space{height:34px}
+
+/* ===================================================================
+   UI refresh (client example): soft page background, rounded cards with
+   soft shadows, gold-ringed pink active tab, pink-to-blue pill for the
+   main page action, roomier tables. Screen only; printing is unchanged.
+   =================================================================== */
+@media screen{
+  .app-shell{--ui-pink:#e8407a;--ui-sky:#7cc4ec;--ui-gold:#f4b740;--ui-card-radius:16px;--ui-card-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.05);background:radial-gradient(1200px 500px at 85% -10%,rgba(124,196,236,.12),transparent 60%),radial-gradient(900px 420px at 0% 110%,rgba(232,64,122,.06),transparent 60%),linear-gradient(180deg,#f6f8fb 0%,#eef2f7 100%);background-attachment:fixed}
+
+  /* Header */
+  .app-shell .workspace-header{background:linear-gradient(90deg,#03183a 0%,#06275a 55%,#041d44 100%);border-bottom:2px solid var(--ui-pink);box-shadow:0 6px 18px rgba(3,24,58,.22)}
+  .app-shell .topbar{min-height:62px}
+  .app-shell .brand-lockup img{width:44px;height:44px;border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+  .app-shell .brand-copy strong{font-family:Georgia,"Times New Roman",serif!important;font-size:19px;font-weight:600}
+  .app-shell .workspace-account .btn{border-radius:8px;padding:5px 12px;background:rgba(255,255,255,.04)}
+  .app-shell .top-nav{padding-top:7px;padding-bottom:7px;background:rgba(0,0,0,.14)}
+  .app-shell .top-nav-track{gap:2px}
+  .app-shell .top-nav-link{min-height:32px;padding:6px 9px;gap:6px;border:1.5px solid transparent;border-radius:7px;color:#e6edf6;font-size:12px;font-weight:600}
+  .app-shell .top-nav-link.active{background:linear-gradient(180deg,#ef4f86,#e0336f);border-color:var(--ui-gold);color:#fff;box-shadow:0 0 0 2px rgba(244,183,64,.22),0 4px 12px rgba(232,64,122,.35)}
+
+  /* Page heading card */
+  .app-shell .page-content{padding-top:clamp(22px,2.6vw,34px)}
+  .app-shell .nl-page-head{gap:18px;margin-bottom:22px;padding:24px 28px;border-color:#e6ebf2;border-radius:var(--ui-card-radius);box-shadow:var(--ui-card-shadow)}
+  .app-shell .nl-page-head .page-title{font-size:25px;font-weight:800;letter-spacing:-.025em;color:#0b1a33}
+  .app-shell .nl-page-sub{margin-top:6px;font-size:14px;color:#5b6b7f}
+
+  /* Main page action: gradient pill */
+  .app-shell .nl-page-actions .btn-primary{--bs-btn-color:#fff;--bs-btn-hover-color:#fff;--bs-btn-active-color:#fff;display:inline-flex;align-items:center;gap:6px;padding:10px 22px;border:0;border-radius:999px;background:linear-gradient(90deg,var(--ui-pink) 0%,#f07aa3 45%,var(--ui-sky) 100%);color:#fff;font-size:14px;font-weight:600;box-shadow:0 6px 16px rgba(232,64,122,.25);transition:transform .15s ease,box-shadow .15s ease,filter .15s ease}
+  .app-shell .nl-page-actions .btn-primary:hover,.app-shell .nl-page-actions .btn-primary:focus{background:linear-gradient(90deg,var(--ui-pink) 0%,#f07aa3 45%,var(--ui-sky) 100%);color:#fff;filter:brightness(1.04);transform:translateY(-1px);box-shadow:0 10px 22px rgba(232,64,122,.3)}
+  .app-shell .nl-page-actions .btn-primary:disabled{filter:grayscale(.4);opacity:.65;transform:none}
+  .app-shell .nl-page-actions .btn-outline-primary,.app-shell .nl-page-actions .btn-light{border-radius:999px;padding:9px 18px;font-size:13px}
+
+  /* Cards */
+  .app-shell .section-card,.app-shell .stat-card,.app-shell .dashboard-panel,.app-shell .dashboard-stat,.app-shell .inventory-card{border-color:#e6ebf2;border-radius:var(--ui-card-radius);box-shadow:var(--ui-card-shadow)}
+  .app-shell .section-card .card-head,.app-shell .dashboard-panel-head{padding:18px 22px}
+  .app-shell .section-card .card-head strong{font-size:17px;font-weight:800;color:#0b1a33}
+
+  /* Tables */
+  .app-shell .table thead th{padding:16px 18px;background:#fff;color:#1f2d40;font-size:12px;font-weight:700;letter-spacing:.06em;border-bottom:1px solid #e9eef4}
+  .app-shell .table td{padding:16px 18px;font-size:14px;color:#1b2a3d;border-color:#eef2f6}
+  .app-shell .table tbody tr:hover>*{--bs-table-bg-state:#f8fafd;background-color:#f8fafd}
+  .app-shell .table .empty-state{padding:36px 16px;color:#6b7a8c;font-size:14px}
+  .app-shell .table td .form-select{min-height:42px;min-width:170px;padding-left:14px;border-color:#dfe5ec;border-radius:10px;font-size:14px;color:#1b2a3d;background-color:#fff}
+  .app-shell .table td .form-select:hover{border-color:#c9d3df}
+  .app-shell .nl-count{background:#f1f4f8;color:#3b4a5c}
+
+  /* Inputs and modals */
+  .app-shell .form-control,.app-shell .form-select{border-radius:10px;font-size:13px}
+  .app-shell .form-control:focus,.app-shell .form-select:focus{border-color:var(--ui-pink);box-shadow:0 0 0 3px rgba(232,64,122,.14)}
+  .app-shell .modal-content{border:0;border-radius:var(--ui-card-radius);overflow:hidden;box-shadow:0 24px 60px rgba(3,24,58,.25)}
+}

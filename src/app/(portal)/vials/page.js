@@ -6,8 +6,9 @@ import { Alert, Badge, BloodPill, DataTable, Icon, IdTag, Modal, PageTitle, Stoc
 import { downloadFile, loadAll } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
 import { MapStockVialModal } from "@/components/MapStockVialModal";
+import { HospitalDonorProfileModal } from "@/components/HospitalDonorProfile";
 import { CoupleCasesPanel } from "@/components/CoupleCases";
-import { BLOOD_GROUPS, normalizeBloodGroup, vialNumber } from "@/lib/format";
+import { BLOOD_GROUPS, formatDate, formatDateTime, normalizeBloodGroup, vialNumber } from "@/lib/format";
 
 const ALL_STATUSES = ["CREATED", "QUARANTINED", "RELEASED", "AVAILABLE_AT_ART_BANK", "DISPATCHED", "UNUSED_AT_HOSPITAL", "RETURNED_BEFORE_MAPPING", "MAPPED_USED", "BLOCKED", "RECALLED", "DISCARDED", "EXPIRED"];
 const EMPTY_FILTERS = { q: "", status: "", bloodGroup: "", stockClassification: "", location: "" };
@@ -31,7 +32,7 @@ function CompactId({ value, kind }) {
 
 const calendarDate = value => {
   const date = value ? new Date(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(undefined, { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" }) : "";
+  return date && !Number.isNaN(date.getTime()) ? formatDate(date, { utc: true }) : "";
 };
 
 // Movement history: Super Admin only (the server sends it to no other role).
@@ -54,7 +55,7 @@ function VialHistoryModal({ vial, onClose }) {
           const quarantine = event.status === "QUARANTINED";
           const when = !valid ? "Time unavailable" : quarantine
             ? `From ${calendarDate(event.at)}${calendarDate(event.quarantineEnd) ? ` to ${calendarDate(event.quarantineEnd)}` : ""}`
-            : new Date(event.at).toLocaleString();
+            : formatDateTime(event.at);
           return (
             <li className="vial-history-event" key={`${event.status}-${index}`}>
               <div className="vial-history-event-status"><Badge status={event.status} /></div>
@@ -79,6 +80,7 @@ export default function VialsPage() {
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [history, setHistory] = useState(null);
   const [mapping, setMapping] = useState(null);
+  const [donorProfile, setDonorProfile] = useState("");
   const [tab, setTab] = useState("stock");
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "couples") setTab("couples");
@@ -187,7 +189,7 @@ export default function VialsPage() {
                 const stockType = <StockPill value={vial.stockClassification} />;
                 if (isHospital) return (
                   <tr key={vial.vialId}>
-                    <td>{vial.donorManualId ? <span className="nl-donor-id"><Icon name="lock-fill" />{vial.donorManualId}</span> : "—"}</td>
+                    <td>{vial.donorManualId || vial.donorUhid ? <button type="button" className="btn btn-link p-0 nl-donor-id text-decoration-none" title="Open donor profile and reports" onClick={() => setDonorProfile(vial.donorManualId || vial.donorUhid)}><Icon name="lock-fill" />{vial.donorManualId || "—"}</button> : "—"}</td>
                     <td>{vial.donorUhid ? <IdTag value={vial.donorUhid} icon="fingerprint" /> : "—"}</td>
                     <td><span className="vial-number">{vialNumber(vial) || "—"}</span></td>
                     <td>{blood}</td><td>{stockType}</td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td>
@@ -225,6 +227,7 @@ export default function VialsPage() {
         </>
       )}
       {records.element}
+      {donorProfile && <HospitalDonorProfileModal donorKey={donorProfile} onClose={() => setDonorProfile("")} />}
       {mapping && <MapStockVialModal vial={mapping} user={user} onClose={() => setMapping(null)} onSaved={(coupleId, warning) => { setMapping(null); setMapped({ type: warning ? "warning" : "success", text: `Vial mapped to couple case ${coupleId}. Full couple details are in the Couple cases tab.${warning ? ` ${warning}` : ""}` }); list.reload(); extras.reload(); }} />}
       {history && <VialHistoryModal vial={history} onClose={() => setHistory(null)} />}
     </>

@@ -260,7 +260,7 @@ async function validateNewDonor(body) {
   if (ageOn(dob) < 21 || ageOn(dob) > 55) return donorError(400, "Donor age must be between 21 and 55 years", "DONOR_AGE_INELIGIBLE");
   const { aadhaar, name, manualDonorId, unitNumber, maritalStatus, bloodGroup, status, height, complexion, eyeColour, hairColour, build } = body;
   if (!String(manualDonorId || "").trim() || !["MARRIED", "UNMARRIED"].includes(maritalStatus) || !String(bloodGroup || "").trim()) {
-    return donorError(400, "Manual donor ID, marital status and blood group are required", "REQUIRED_DONOR_FIELDS");
+    return donorError(400, "Donor ID, marital status and blood group are required", "REQUIRED_DONOR_FIELDS");
   }
   if (status !== undefined && status !== "" && !DONOR_STATUSES.includes(status)) return donorError(400, "Donor status must be Active, Inactive or Retired", "INVALID_DONOR_STATUS");
   if (!/^\d{12}$/.test(String(aadhaar || ""))) return donorError(400, "Aadhaar must contain exactly 12 digits", "INVALID_AADHAAR");
@@ -279,9 +279,9 @@ async function validateNewDonor(body) {
   }
   const normalizedManualId = String(manualDonorId).trim();
   const normalizedUnitNumber = String(unitNumber || "").trim().toUpperCase();
-  if (normalizedManualId.length > 50) return donorError(400, "Manual donor ID must be 50 characters or fewer", "INVALID_MANUAL_DONOR_ID");
+  if (normalizedManualId.length > 50) return donorError(400, "Donor ID must be 50 characters or fewer", "INVALID_MANUAL_DONOR_ID");
   if (normalizedUnitNumber.length > 30) return donorError(400, "Unit Number must be 30 characters or fewer", "INVALID_UNIT_NUMBER");
-  if (await Donor.exists({ manualDonorId: normalizedManualId })) return donorError(409, "Manual donor ID already exists", "MANUAL_DONOR_ID_EXISTS");
+  if (await Donor.exists({ manualDonorId: normalizedManualId })) return donorError(409, "Donor ID already exists", "MANUAL_DONOR_ID_EXISTS");
   if (normalizedUnitNumber && await Donor.exists({ unitNumber: normalizedUnitNumber })) return donorError(409, "Unit Number already exists", "UNIT_NUMBER_EXISTS");
   return { values: {
     manualDonorId: normalizedManualId, ...(normalizedUnitNumber ? { unitNumber: normalizedUnitNumber } : {}),
@@ -317,7 +317,7 @@ async function createDonorRecord({ aadhaar, ...values }, req, auditMetadata = {}
 }
 
 const duplicateKeyError = error => (error?.code === 11000 && error?.keyPattern?.manualDonorId
-  ? donorError(409, "Manual donor ID already exists", "MANUAL_DONOR_ID_EXISTS")
+  ? donorError(409, "Donor ID already exists", "MANUAL_DONOR_ID_EXISTS")
   : error?.code === 11000 && error?.keyPattern?.unitNumber ? donorError(409, "Unit Number already exists", "UNIT_NUMBER_EXISTS") : null);
 
 router.post(
@@ -356,7 +356,7 @@ router.post("/bulk-import", requireAuth, allowRoles("SUPER_ADMIN"), async (req, 
     const values = normalizeImportRow(raw);
     const fail = message => results.push({ row: rowNumber, manualDonorId: values.manualDonorId, ok: false, message });
     try {
-      if (seenManual.has(values.manualDonorId.toUpperCase())) { fail("Manual donor ID appears twice in this file"); continue; }
+      if (seenManual.has(values.manualDonorId.toUpperCase())) { fail("Donor ID appears twice in this file"); continue; }
       if (values.aadhaar && seenAadhaar.has(values.aadhaar)) { fail("Aadhaar number appears twice in this file"); continue; }
       const checked = await validateNewDonor(values);
       if (checked.error) { fail(checked.error.message); continue; }
@@ -392,9 +392,9 @@ router.put("/:donorId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res)
     }
     if (body.manualDonorId !== undefined) {
       const manualDonorId = String(body.manualDonorId || "").trim();
-      if (!manualDonorId || manualDonorId.length > 50) return fail("Manual donor ID is required and must be 50 characters or fewer", "INVALID_MANUAL_DONOR_ID");
+      if (!manualDonorId || manualDonorId.length > 50) return fail("Donor ID is required and must be 50 characters or fewer", "INVALID_MANUAL_DONOR_ID");
       if (manualDonorId !== donor.manualDonorId && await Donor.exists({ manualDonorId, _id: { $ne: donor._id } })) {
-        return res.status(409).json({ success: false, message: "Manual donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
+        return res.status(409).json({ success: false, message: "Donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
       }
       donor.manualDonorId = manualDonorId;
     }
@@ -443,7 +443,7 @@ router.put("/:donorId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res)
     delete saved.aadhaarHash;
     return res.json({ success: true, message: "Donor updated", data: saved });
   } catch (error) {
-    if (error?.code === 11000) return res.status(409).json({ success: false, message: "Manual donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
+    if (error?.code === 11000) return res.status(409).json({ success: false, message: "Donor ID already exists", errorCode: "MANUAL_DONOR_ID_EXISTS" });
     console.error(error);
     return res.status(500).json({ success: false, message: "Failed to update donor", errorCode: "DONOR_UPDATE_ERROR" });
   }

@@ -20,8 +20,25 @@ export const canOperateBank = user => ["SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BAN
 export const canReleaseBatch = user => ["SUPER_ADMIN", "ART_BANK_ADMIN"].includes(user?.role);
 
 export const normalizeBloodGroup = value => String(value || "").trim().toUpperCase();
-export const localDate = value => (value ? new Date(value).toLocaleDateString() : "—");
-export const localDateTime = value => (value ? new Date(value).toLocaleString() : "—");
+// Dates are shown as DD-MM-YYYY and date-times as DD-MM-YYYY, hh:mm am/pm everywhere on screen.
+const pad2 = number => String(number).padStart(2, "0");
+const validDate = value => { const date = value ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? date : null; };
+export const formatDate = (value, { utc = false } = {}) => {
+  const date = validDate(value);
+  if (!date) return "—";
+  return utc
+    ? `${pad2(date.getUTCDate())}-${pad2(date.getUTCMonth() + 1)}-${date.getUTCFullYear()}`
+    : `${pad2(date.getDate())}-${pad2(date.getMonth() + 1)}-${date.getFullYear()}`;
+};
+export const formatDateTime = value => {
+  const date = validDate(value);
+  if (!date) return "—";
+  const hours = date.getHours();
+  return `${formatDate(date)}, ${pad2(hours % 12 || 12)}:${pad2(date.getMinutes())} ${hours < 12 ? "am" : "pm"}`;
+};
+// Calendar dates the server stores as midnight UTC (collection, quarantine, birth dates) read in UTC so they never shift a day.
+export const localDate = value => formatDate(value, { utc: /T00:00:00(\.000)?Z$/.test(String(value || "")) });
+export const localDateTime = value => formatDateTime(value);
 export const todayIso = () => new Date().toISOString().slice(0, 10);
 
 export function dobParts(dob) {
@@ -49,7 +66,7 @@ export function displayDob(dob) {
   const parts = dobParts(dob);
   if (!parts) return "";
   const [year, month, day] = parts;
-  return new Date(year, month - 1, day).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  return `${pad2(day)}-${pad2(month)}-${year}`;
 }
 
 export function subtractSixMonthsFromDate(value) {

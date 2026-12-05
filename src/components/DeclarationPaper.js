@@ -1,10 +1,12 @@
 "use client";
 
 import { Barcode } from "./Barcode";
-import { Modal } from "./ui";
 
-export const DEFAULT_BANK_NAME = process.env.NEXT_PUBLIC_ART_BANK_NAME || "PARENTHOOD ART BANK";
-export const DEFAULT_BANK_REGD_NO = process.env.NEXT_PUBLIC_ART_BANK_REGD_NO || "";
+import ART_BANK from "@/lib/artBankDetails.json";
+
+// Fixed for every declaration, including ones saved before this was set.
+export const ART_BANK_NAME = ART_BANK.name;
+export const ART_BANK_REGD_NO = ART_BANK.registrationNumber;
 
 // "Nov 14, 2026, 12:38 p.m." from a yyyy-mm-dd date and an optional hh:mm time.
 const dateTimeLabel = (day, time) => {
@@ -56,8 +58,8 @@ export function DeclarationPaper({ declaration, couple, donor, signer, signer2, 
   const trait = key => upper(data[key] || donor?.[key]) || "—";
   const descriptor = ["height", "complexion", "eyeColour", "hairColour", "build"].map(key => data[key] || donor?.[key]).filter(Boolean).map(upper).join(", ");
   const age = data.donorAge ?? ageOn(donor?.dob, data.sampleDate);
-  const bankName = upper(data.bankName || DEFAULT_BANK_NAME);
-  const regdNo = data.bankRegistrationNumber || DEFAULT_BANK_REGD_NO || "—";
+  const bankName = upper(ART_BANK_NAME);
+  const regdNo = ART_BANK_REGD_NO;
   const sampleId = data.sampleId || (declaration.declarationId !== "PREVIEW" ? declaration.declarationId : "") || vials[0] || "";
   const hospital = data.hospitalName || hospitalName || declaration.hospitalId || "—";
   const centre = data.centreName || centreName || "";
@@ -132,17 +134,5 @@ export function DeclarationPaper({ declaration, couple, donor, signer, signer2, 
         )}
       </div>
     </article>
-  );
-}
-
-export function DeclarationPreviewModal({ onClose, ...paper }) {
-  return (
-    <Modal title="Declaration preview" onClose={onClose} footer={<>
-      <button className="btn btn-light" type="button" onClick={onClose}>Close</button>
-      <button className="btn btn-outline-primary" type="button" onClick={() => window.print()}>Print</button>
-    </>}>
-      <DeclarationPaper {...paper} />
-      <p className="declaration-preview-note">Preview only. Confirm the patient, donor, vial and registration details before issuing.</p>
-    </Modal>
   );
 }

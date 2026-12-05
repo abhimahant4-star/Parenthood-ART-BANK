@@ -10,18 +10,7 @@ import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, disp
 
 const DONOR_STATUSES = ["Active", "Inactive", "Retired"];
 const MARITAL_LABELS = { MARRIED: "Married", UNMARRIED: "Unmarried" };
-const VIRAL = [{ value: "NON_REACTIVE", label: "Non-reactive" }, { value: "REACTIVE", label: "Reactive" }, { value: "PENDING", label: "Pending" }];
-const SCREENING_TESTS = [
-  { key: "hiv", label: "HIV 1 & 2 (antibody / antigen)", choices: VIRAL },
-  { key: "hbsag", label: "HBsAg (hepatitis B)", choices: VIRAL },
-  { key: "hcv", label: "HCV (hepatitis C)", choices: VIRAL },
-  { key: "vdrl", label: "VDRL / syphilis", choices: VIRAL },
-  { key: "thalassemia", label: "Thalassemia HPLC", choices: [{ value: "NORMAL", label: "Normal / negative" }, { value: "CARRIER", label: "Carrier" }, { value: "PENDING", label: "Pending" }] },
-  { key: "karyotype", label: "Karyotyping", choices: [{ value: "NORMAL", label: "Normal" }, { value: "ABNORMAL", label: "Abnormal" }, { value: "PENDING", label: "Pending" }] }
-];
 const compactId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-const screeningLabel = (test, value) => test.choices.find(choice => choice.value === value)?.label || "Not recorded";
-const screeningTone = value => (["NON_REACTIVE", "NORMAL"].includes(value) ? "badge-green" : ["REACTIVE", "ABNORMAL", "CARRIER"].includes(value) ? "badge-red" : "badge-gray");
 
 const EMPTY_DONOR = { manualDonorId: "", maritalStatus: "", aadhaar: "", dob: "", bloodGroup: "", status: "Active", height: "", complexion: "", eyeColour: "", hairColour: "", build: "" };
 
@@ -107,7 +96,7 @@ function NewDonorModal({ onClose, onSaved }) {
       <form id="newDonorForm" className="row g-3 donor-registration-form" onSubmit={submit}>
         <div className="col-12 donor-form-section"><span className="donor-section-number">01</span><h6>Donor identifiers</h6></div>
         <div className="col-md-6 donor-uhid-field"><label className="form-label">UHID</label><input className="form-control donor-uhid-preview" value="Generated when saved" readOnly /></div>
-        <Field {...fieldProps} label="Manual donor ID" name="manualDonorId" required placeholder="e.g. D-105" maxLength={50} />
+        <Field {...fieldProps} label="Donor ID" name="manualDonorId" required placeholder="e.g. D-105" maxLength={50} />
         <div className="col-12 donor-form-section"><span className="donor-section-number">02</span><h6>Demographics</h6></div>
         <Field {...fieldProps} label="Marital status" name="maritalStatus" required choices={[{ value: "", label: "Select marital status" }, { value: "MARRIED", label: "Married" }, { value: "UNMARRIED", label: "Unmarried" }]} />
         <Field {...fieldProps} label="Aadhaar number" name="aadhaar" required placeholder="12 digits" pattern="[0-9]{12}" maxLength={12} inputMode="numeric" autoComplete="off" onValue={value => value.replace(/\D/g, "").slice(0, 12)} />
@@ -140,67 +129,6 @@ function NewDonorModal({ onClose, onSaved }) {
   );
 }
 
-function ScreeningSection({ donor, onSaved }) {
-  const current = donor.screening || {};
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({});
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const startEdit = () => {
-    setForm({ ...Object.fromEntries(SCREENING_TESTS.map(test => [test.key, current[test.key] || ""])), testedOn: current.testedOn ? String(current.testedOn).slice(0, 10) : "" });
-    setError("");
-    setEditing(true);
-  };
-  const save = async event => {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    try {
-      const result = await apiRequest(`/donors/${encodeURIComponent(donor.donorId)}/screening`, { method: "PATCH", body: form });
-      setEditing(false);
-      onSaved(result.data);
-    } catch (saveError) {
-      setError(saveError.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section className="donor-traceability-section">
-      <div className="d-flex justify-content-between align-items-center mb-2">
-        <h6 className="mb-0"><Icon name="clipboard2-pulse" />Screening clearances (ART Act)</h6>
-        {!editing && <button className="btn btn-sm btn-outline-primary" type="button" onClick={startEdit}>{current.updatedAt ? "Update results" : "Record results"}</button>}
-      </div>
-      {editing ? (
-        <form className="row g-2" onSubmit={save}>
-          <Alert message={error} />
-          {SCREENING_TESTS.map(test => (
-            <Field key={test.key} form={form} setForm={setForm} label={test.label} name={test.key} col="col-md-4" choices={[{ value: "", label: "Not recorded" }, ...test.choices]} />
-          ))}
-          <Field form={form} setForm={setForm} label="Test date" name="testedOn" type="date" col="col-md-4" />
-          <div className="col-12 d-flex gap-2">
-            <button className="btn btn-primary btn-sm" disabled={saving}>{saving ? "Saving…" : "Save results"}</button>
-            <button className="btn btn-light btn-sm" type="button" onClick={() => setEditing(false)}>Cancel</button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <div className="row g-2">
-            {SCREENING_TESTS.map(test => (
-              <div className="col-md-4" key={test.key}>
-                <div className="detail-label">{test.label}</div>
-                <span className={`badge-soft ${screeningTone(current[test.key])}`}>{screeningLabel(test, current[test.key])}</span>
-              </div>
-            ))}
-          </div>
-          {current.updatedAt && <div className="small text-secondary mt-2">Tested {current.testedOn ? localDate(current.testedOn) : "date not recorded"} · recorded by {current.updatedBy || "—"} on {localDate(current.updatedAt)}</div>}
-        </>
-      )}
-    </section>
-  );
-}
 
 function DonorStatusControl({ donor, onSaved }) {
   const [status, setStatus] = useState(donor.status || "Active");
@@ -256,7 +184,7 @@ function DonorDetailModal({ donor: initialDonor, onClose, onChanged, onEdit, onD
   }, [donor.donorId]);
 
   const details = [
-    ["UHID", donor.uhid || donor.donorId], ["Unit Number", donor.unitNumber], ["Manual donor ID", donor.manualDonorId], ["Name", donor.name],
+    ["UHID", donor.uhid || donor.donorId], ["Unit Number", donor.unitNumber], ["Donor ID", donor.manualDonorId], ["Name", donor.name],
     ["Marital status", MARITAL_LABELS[donor.maritalStatus] || donor.maritalStatus], ["Aadhaar (masked)", donor.aadhaarMasked], ["Date of birth", displayDob(donor.dob)], ["Age", ageFromDob(donor.dob)],
     ["Blood group", normalizeBloodGroup(donor.bloodGroup)], ["Height", donor.height], ["Skin tone", donor.complexion], ["Eye colour", donor.eyeColour],
     ["Hair colour", donor.hairColour], ["Build", donor.build], ["Status", donor.status || "Active"]
@@ -283,7 +211,6 @@ function DonorDetailModal({ donor: initialDonor, onClose, onChanged, onEdit, onD
         {details.map(([label, value]) => <div className="donor-profile-field" key={label}><div className="detail-label">{label}</div><div className="detail-value">{value || "—"}</div></div>)}
       </div>
       <div className="donor-privacy-note"><Icon name="shield-lock" /><span>Full Aadhaar is not stored. The backend retains a verification hash and masked Aadhaar digits.</span></div>
-      <ScreeningSection donor={donor} onSaved={updateDonor} />
       <section className="donor-traceability-section">
         <h6><Icon name="collection" />Collection batches</h6>
         <Alert message={batches.error} />
@@ -448,7 +375,7 @@ export default function DonorsPage() {
 
   return (
     <>
-      <PageTitle title="ART Donor Registry & Traceability" count={list.pagination ? `${list.pagination.total} registered donors` : undefined} subtitle="Statutory 4-tier traceability chain: UHID → manual donor ID → collection batch → vial IDs. Visible to ART Bank roles only." action={
+      <PageTitle title="ART Donor Registry & Traceability" count={list.pagination ? `${list.pagination.total} registered donors` : undefined} subtitle="Statutory 4-tier traceability chain: UHID → Donor ID → collection batch → vial IDs. Visible to ART Bank roles only." action={
         <div className="d-flex flex-wrap gap-2">
           {superAdmin && <button className="btn btn-outline-primary nl-btn-export" type="button" onClick={exportCsv}><Icon name="download" className="me-1" />Export CSV</button>}
           {superAdmin && <button className="btn btn-outline-primary" type="button" onClick={() => setImporting(true)}><Icon name="file-earmark-spreadsheet" className="me-1" />Bulk import</button>}
@@ -472,7 +399,7 @@ export default function DonorsPage() {
           <span className="small text-secondary ms-auto">{list.records.length} loaded · {list.pagination?.total ?? list.records.length} matches</span>
         </div>
         <div className="nl-table">
-          <DataTable headers={["UHID (5-digit)", "Donor ID (manual)", "Aadhaar", "Marital status", "Blood group", "Age / DOB", "Aadhaar PDF", "Batches & vials trace", "Status", "Action"]} empty={list.loading ? "Loading donors…" : "No donors found"}>
+          <DataTable headers={["UHID (5-digit)", "Donor ID", "Aadhaar", "Marital status", "Blood group", "Age / DOB", "Aadhaar PDF", "Batches & vials trace", "Status", "Action"]} empty={list.loading ? "Loading donors…" : "No donors found"}>
             {list.records.map(donor => (
               <tr key={donor.donorId}>
                 <td><span className="nl-uhid"><Icon name="fingerprint" />{donor.uhid || donor.donorId}</span></td>
@@ -483,7 +410,7 @@ export default function DonorsPage() {
                 </td>
                 <td>{donor.maritalStatus ? <span className={`nl-pill ${donor.maritalStatus === "MARRIED" ? "nl-pill-married" : "nl-pill-unmarried"}`}><Icon name={donor.maritalStatus === "MARRIED" ? "heart" : "person"} />{MARITAL_LABELS[donor.maritalStatus]}</span> : "—"}</td>
                 <td>{donor.bloodGroup ? <span className="nl-pill nl-pill-blood">{normalizeBloodGroup(donor.bloodGroup)}</span> : "—"}</td>
-                <td><div className="fw-semibold">{ageFromDob(donor.dob) ? `${ageFromDob(donor.dob)} Yrs` : "—"}</div><div className="nl-mono-muted">{donor.dob ? String(donor.dob).slice(0, 10) : ""}</div></td>
+                <td><div className="fw-semibold">{ageFromDob(donor.dob) ? `${ageFromDob(donor.dob)} Yrs` : "—"}</div><div className="nl-mono-muted">{displayDob(donor.dob)}</div></td>
                 <td><AadhaarFileChip donor={donor} onError={setExportError} /></td>
                 <td>
                   <div className="nl-trace-line"><Icon name="layers" /><span className="text-secondary">Batches:</span> <span className="nl-mono">{donor.trace?.batchIds?.length ? donor.trace.batchIds.join(", ") : "None"}</span></div>

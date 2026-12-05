@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_BANK_NAME, DEFAULT_BANK_REGD_NO, DeclarationPreviewModal } from "@/components/DeclarationPaper";
+import { ART_BANK_NAME, ART_BANK_REGD_NO } from "@/components/DeclarationPaper";
+import { DeclarationDocumentModal } from "@/components/DeclarationDocument";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, DataTable, Field, Icon, IdTag, LoadErrors, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest, loadAll } from "@/lib/api";
@@ -11,12 +12,7 @@ const extractRecords = result => result.data?.records || [];
 const compactId = value => String(value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 const maskDigits = mask => ((mask || "").length >= 12 ? { first: mask.slice(0, 2), last: mask.slice(-2) } : { first: "", last: "" });
 const nowTime = () => { const now = new Date(); return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`; };
-const BANK_KEY = "declarationBankDetails";
 // The bank name and registration number rarely change, so the last ones used are remembered in this browser.
-const rememberedBank = () => {
-  try { return { bankName: DEFAULT_BANK_NAME, bankRegistrationNumber: DEFAULT_BANK_REGD_NO, ...JSON.parse(localStorage.getItem(BANK_KEY) || "{}") }; }
-  catch { return { bankName: DEFAULT_BANK_NAME, bankRegistrationNumber: DEFAULT_BANK_REGD_NO }; }
-};
 const hospitalNames = (hospitals, hospitalId, centreId) => {
   const hospital = hospitals.find(item => item.hospitalId === hospitalId);
   return { hospitalName: hospital?.hospitalName || hospitalId, centreName: hospital?.centres?.find(item => item.centreId === centreId)?.centreName || "" };
@@ -26,13 +22,12 @@ const hospitalNames = (hospitals, hospitalId, centreId) => {
 function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) {
   const today = todayIso();
   const activeSigners = signers.filter(signer => signer.status === "ACTIVE");
-  const [bank, setBank] = useState(rememberedBank);
   const [donorQuery, setDonorQuery] = useState("");
   const [donorMatches, setDonorMatches] = useState([]);
   const [donor, setDonor] = useState(null);
   const [linkedCases, setLinkedCases] = useState([]);
   const [lookup, setLookup] = useState({ busy: false, message: "Type the donor ID, e.g. AB/6283 or AB6283." });
-  const [form, setForm] = useState({ coupleId: "", patientName: "", registrationId: "", date: today, reportTime: nowTime(), sampleDate: today, sampleTime: nowTime(), sampleId: "", signerId: activeSigners[0]?.signerId || "", signer2Id: activeSigners[1]?.signerId || "", first: "", last: "" });
+  const [form, setForm] = useState({ coupleId: "", patientName: "", registrationId: "", date: today, reportTime: nowTime(), sampleDate: today, sampleTime: nowTime(), sampleId: "", signerId: activeSigners[0]?.signerId || "", signer2Id: "", first: "", last: "" });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -99,16 +94,16 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
     date: form.date, reportTime: form.reportTime, sampleDate: form.sampleDate, sampleTime: form.sampleTime, sampleId: form.sampleId.trim(),
     // The patient name comes from the selected couple case (wife, else husband).
     patientName: couple.wife?.name || couple.husband?.name || "", registrationId: form.registrationId.trim(),
-    bankName: bank.bankName.trim(), bankRegistrationNumber: bank.bankRegistrationNumber.trim(),
+    bankName: ART_BANK_NAME, bankRegistrationNumber: ART_BANK_REGD_NO,
     ...hospitalNames(hospitals, couple.hospitalId, couple.centreId),
-    vials: couple.mappedVialIds, donor: donor.donorId, aadhaarMasked: `${form.first}••••••••${form.last}`, signerId: form.signerId, signer2Id: form.signer2Id
+    vials: couple.mappedVialIds, donor: donor.donorId, aadhaarMasked: `${form.first}••••••••${form.last}`, signerId: form.signerId, signer2Id: form.signer2Id || ""
   });
 
   const check = () => {
     if (!donor) return "Search for and select the donor first.";
     if (!couple) return "Select a couple case linked to this donor.";
     if (!formRef.current.reportValidity()) return "skip";
-    if (!form.signer2Id || form.signer2Id === form.signerId) return "Select two different authorised signatories.";
+    if (form.signer2Id && form.signer2Id === form.signerId) return "Choose two different signatories, or leave signatory 2 empty.";
     if (!/^\d{2}$/.test(form.first) || !/^\d{2}$/.test(form.last)) return "Enter exactly two Aadhaar digits at each end. Never enter the full Aadhaar number.";
     return "";
   };
@@ -119,10 +114,8 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
     setError("");
     setPreview({
       declaration: { declarationId: "PREVIEW", coupleId: couple.coupleId, hospitalId: couple.hospitalId, centreId: couple.centreId, vialIds: couple.mappedVialIds, declarationData: { ...buildData(), aadhaarMasked: donor.aadhaarMasked || "" } },
-      couple, donor, signer: signers.find(item => item.signerId === form.signerId), signer2: signers.find(item => item.signerId === form.signer2Id)
+      couple, donor, signer: signers.find(item => item.signerId === form.signerId), signer2: form.signer2Id ? signers.find(item => item.signerId === form.signer2Id) : null
     });
-    // Remember the bank details as soon as they have been previewed.
-    try { localStorage.setItem(BANK_KEY, JSON.stringify(bank)); } catch { /* storage unavailable */ }
   };
 
   const submit = async event => {
@@ -132,7 +125,6 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
     if (problem) return problem === "skip" ? undefined : setError(problem);
     setError("");
     setSaving(true);
-    try { localStorage.setItem(BANK_KEY, JSON.stringify({ bankName: bank.bankName.trim(), bankRegistrationNumber: bank.bankRegistrationNumber.trim() })); } catch { /* storage unavailable */ }
     try {
       await apiRequest("/declarations", { method: "POST", body: { coupleId: couple.coupleId, declarationType: "ART_BANK", confirmations: { detailsVerified: true }, declarationData: buildData() } });
       onSaved();
@@ -190,18 +182,96 @@ function NewDeclarationModal({ couples, signers, hospitals, onClose, onSaved }) 
               <Field {...fieldProps} label="Report date" name="date" type="date" required col="col-md-3" />
               <Field {...fieldProps} label="Report time" name="reportTime" type="time" required col="col-md-3" />
               <Field {...fieldProps} label="Sample ID (barcode)" name="sampleId" maxLength={40} placeholder="Leave blank to use the declaration ID" hint="Letters, numbers and symbols print as a barcode." />
-              <Field form={bank} setForm={setBank} label="ART Bank name" name="bankName" required maxLength={120} />
-              <Field form={bank} setForm={setBank} label="ART Bank regd. no." name="bankRegistrationNumber" required maxLength={80} placeholder="e.g. PB/AB/2022/10041/AB/SAS Nagar/017" />
               <Field {...fieldProps} label="Authorised signatory 1 (doctor)" name="signerId" required choices={activeSigners.length ? [{ value: "", label: "Select signatory" }, ...activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` }))] : [{ value: "", label: "No active signatory available" }]} />
-              <Field {...fieldProps} label="Authorised signatory 2 (doctor)" name="signer2Id" required choices={activeSigners.length ? [{ value: "", label: "Select signatory" }, ...activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` }))] : [{ value: "", label: "No active signatory available" }]} hint={activeSigners.length < 2 ? "Add a second active signatory in Signatures first." : undefined} />
+              <Field {...fieldProps} label="Authorised signatory 2 (doctor, optional)" name="signer2Id" choices={activeSigners.length ? [{ value: "", label: "None (only one signatory)" }, ...activeSigners.map(signer => ({ value: signer.signerId, label: `${signer.name} · ${signer.designation} · v${signer.version}` }))] : [{ value: "", label: "No active signatory available" }]} hint="Leave as None if only one doctor signs." />
               <Field {...fieldProps} label="Donor Aadhaar first two digits" name="first" required placeholder="00" maxLength={2} inputMode="numeric" readOnly={maskLocked} onValue={digits} />
               <Field {...fieldProps} label="Donor Aadhaar last two digits" name="last" required placeholder="00" maxLength={2} inputMode="numeric" readOnly={maskLocked} onValue={digits} />
             </>
           )}
         </form>
       </Modal>
-      {preview && <DeclarationPreviewModal {...preview} onClose={() => setPreview(null)} />}
+      {preview && <DeclarationDocumentModal title="Preview declaration" {...preview} onClose={() => setPreview(null)} />}
     </>
+  );
+}
+
+// ART Bank (Super Admin / Admin) correction of details a hospital entered wrongly.
+// Only changed fields are sent; each save becomes a new version and is audited.
+const EDIT_ID_TYPES = [{ value: "", label: "Not recorded" }, ...["Aadhaar", "Passport", "Voter ID", "Driving licence", "Other approved ID"].map(value => ({ value, label: value }))];
+
+function EditDeclarationModal({ declaration, onClose, onSaved }) {
+  const data = declaration.declarationData || {};
+  const masked = String(data.aadhaarMasked || "");
+  const original = {
+    registrationId: data.registrationId || "", sampleId: data.sampleId || "",
+    sampleDate: data.sampleDate || "", sampleTime: data.sampleTime || "", date: data.date || "", reportTime: data.reportTime || "",
+    donorAadhaarFirst: /^\d{2}/.test(masked) ? masked.slice(0, 2) : "", donorAadhaarLast: /\d{2}$/.test(masked) ? masked.slice(-2) : "",
+    wName: data.wife?.name || data.patientName || "", wType: data.wife?.idType || "", wNumber: data.wife?.idNumber || "",
+    hName: data.husband?.name || "", hType: data.husband?.idType || "", hNumber: data.husband?.idNumber || ""
+  };
+  const [form, setForm] = useState({ ...original, reason: "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const digits = value => value.replace(/\D/g, "").slice(0, 2);
+
+  const submit = async event => {
+    event.preventDefault();
+    if (saving) return;
+    setError("");
+    const body = {};
+    for (const field of ["registrationId", "sampleId", "sampleDate", "sampleTime", "date", "reportTime"]) if (form[field] !== original[field]) body[field] = form[field].trim();
+    if (form.donorAadhaarFirst !== original.donorAadhaarFirst || form.donorAadhaarLast !== original.donorAadhaarLast) {
+      if (!/^\d{2}$/.test(form.donorAadhaarFirst) || !/^\d{2}$/.test(form.donorAadhaarLast)) return setError("Enter exactly two donor Aadhaar digits at each end.");
+      body.donorAadhaarFirst = form.donorAadhaarFirst; body.donorAadhaarLast = form.donorAadhaarLast;
+    }
+    for (const [prefix, key] of [["w", "wife"], ["h", "husband"]]) {
+      const person = {};
+      if (form[`${prefix}Name`] !== original[`${prefix}Name`]) person.name = form[`${prefix}Name`].trim();
+      if (form[`${prefix}Type`] !== original[`${prefix}Type`]) person.idType = form[`${prefix}Type`];
+      if (form[`${prefix}Number`] !== original[`${prefix}Number`]) { person.idNumber = form[`${prefix}Number`].replace(/\s+/g, ""); person.idType = form[`${prefix}Type`]; }
+      if (Object.keys(person).length) body[key] = person;
+    }
+    if (!Object.keys(body).length) return setError("Nothing has changed.");
+    if (form.reason.trim().length < 3) return setError("Give a short reason for the edit.");
+    body.reason = form.reason.trim();
+    setSaving(true);
+    try {
+      const result = await apiRequest(`/declarations/${encodeURIComponent(declaration.declarationId)}/details`, { method: "PUT", body });
+      onSaved(result.message);
+    } catch (saveError) { setError(saveError.message); setSaving(false); }
+  };
+
+  const fieldProps = { form, setForm };
+  return (
+    <Modal title={`Edit declaration ${declaration.declarationId}`} onClose={onClose} footer={<>
+      <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
+      <button className="btn btn-primary" form="editDeclarationForm" disabled={saving}>{saving ? "Saving…" : "Save as new version"}</button>
+    </>}>
+      <Alert message={error} />
+      <div className="alert alert-info small py-2">Correct details that were entered wrongly. Saving creates <strong>version {(declaration.currentVersion || 1) + 1}</strong>; the current version stays in the history and the change is recorded in the audit log. Full Aadhaar numbers are masked when saved.</div>
+      <form id="editDeclarationForm" className="row g-3" onSubmit={submit}>
+        <Field {...fieldProps} label="Registration ID" name="registrationId" maxLength={60} />
+        <Field {...fieldProps} label="Sample ID (barcode)" name="sampleId" maxLength={40} />
+        <Field {...fieldProps} label="Sample date" name="sampleDate" type="date" col="col-md-3" />
+        <Field {...fieldProps} label="Sample time" name="sampleTime" type="time" col="col-md-3" />
+        <Field {...fieldProps} label="Report date" name="date" type="date" col="col-md-3" />
+        <Field {...fieldProps} label="Report time" name="reportTime" type="time" col="col-md-3" />
+        <Field {...fieldProps} label="Donor Aadhaar first two digits" name="donorAadhaarFirst" maxLength={2} inputMode="numeric" col="col-md-3" onValue={digits} />
+        <Field {...fieldProps} label="Donor Aadhaar last two digits" name="donorAadhaarLast" maxLength={2} inputMode="numeric" col="col-md-3" onValue={digits} />
+        <div className="col-12"><h6 className="mb-0 mt-2">Wife</h6></div>
+        <Field {...fieldProps} label="Name" name="wName" maxLength={160} col="col-md-4" />
+        <Field {...fieldProps} label="ID type" name="wType" choices={EDIT_ID_TYPES} col="col-md-4" />
+        <Field {...fieldProps} label="ID number" name="wNumber" maxLength={160} col="col-md-4" hint="For Aadhaar, type all 12 digits; it is saved masked." />
+        <div className="col-12"><h6 className="mb-0 mt-2">Husband</h6></div>
+        <Field {...fieldProps} label="Name" name="hName" maxLength={160} col="col-md-4" />
+        <Field {...fieldProps} label="ID type" name="hType" choices={EDIT_ID_TYPES} col="col-md-4" />
+        <Field {...fieldProps} label="ID number" name="hNumber" maxLength={160} col="col-md-4" />
+        <div className="col-12">
+          <label className="form-label" htmlFor="editReason">Reason for the edit <span className="text-danger">*</span></label>
+          <input id="editReason" className="form-control" maxLength={300} placeholder="e.g. Husband Aadhaar was entered wrongly by the hospital" value={form.reason} onChange={event => setForm(current => ({ ...current, reason: event.target.value }))} />
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -283,7 +353,7 @@ export default function DeclarationsPage() {
   const hospital = user.role === "HOSPITAL_USER", bank = canOperateBank(user);
   const canReview = ["SUPER_ADMIN", "ART_BANK_ADMIN"].includes(user.role);
   const list = usePagedList("/declarations");
-  const corrections = usePagedList(hospital || canReview ? "/correction-requests" : "/declarations", {}, hospital || canReview ? extractRecords : () => []);
+  const corrections = usePagedList(canReview ? "/correction-requests" : "/declarations", {}, canReview ? extractRecords : () => []);
   const related = useLoader(() => loadAll({ couples: "/couples?limit=500", vials: "/vials?limit=500", donors: bank ? "/donors?limit=500" : null, signers: bank ? "/signers?limit=500" : null, hospitals: "/hospitals" }), [bank]);
   const [modal, setModal] = useState(null);
   const [message, setMessage] = useState(null);
@@ -291,7 +361,7 @@ export default function DeclarationsPage() {
   const results = related.data?.results || {};
   const couples = results.couples?.data || [], vials = results.vials?.data || [], donors = results.donors?.data || [], signers = results.signers?.data || [], hospitals = results.hospitals?.data || [];
   const unavailable = Boolean(related.data?.errors?.length) || related.loading;
-  const requests = hospital || canReview ? corrections.records : [];
+  const requests = canReview ? corrections.records : [];
 
   const finish = () => { setModal(null); list.reload(); corrections.reload(); related.reload(); };
   const startNew = () => {
@@ -310,12 +380,13 @@ export default function DeclarationsPage() {
   const runAction = async (action, declaration) => {
     setMessage(null);
     const id = encodeURIComponent(declaration.declarationId);
-    if (action === "preview") return preview(declaration);
+    if (action === "preview" || action === "download") return preview(declaration);
     if (action === "request") return setModal({ type: "request", declaration });
+    if (action === "edit") return setModal({ type: "edit", declaration });
     if (action === "correct") {
       const pending = requests.find(item => item.declarationId === declaration.declarationId && item.status === "PENDING_REVIEW");
       if (pending && canReview) return setModal({ type: "review", request: pending });
-      return setMessage({ type: "danger", text: "Declaration changes require a hospital correction request and bank review." });
+      return setMessage({ type: "warning", text: "This correction request is no longer pending. Use Edit details to change the declaration." });
     }
     if (action === "unsubmit" && !window.confirm("Unsubmit this declaration? The hospital will no longer be able to view it.")) return undefined;
     try {
@@ -337,12 +408,12 @@ export default function DeclarationsPage() {
         <DataTable headers={["Declaration", "Donor ID", "Hospital", "Vials", "Version", "Status", "Action"]} empty={list.loading ? "Loading declarations…" : list.error ? "Declaration records could not be loaded. Retry before treating this list as empty." : "No declarations yet"}>
           {list.records.map(declaration => {
             const data = declaration.declarationData || {};
-            const options = [
-              ["preview", "Preview"],
-              ...(bank && ["DRAFT", "SUBMITTED"].includes(declaration.status) ? [["correct", "Correct"]] : []),
+            const options = hospital ? [["download", "Download"]] : [
+              ["preview", "Preview / download"],
+              ...(canReview && !declaration.pendingCorrectionRequestId ? [["edit", "Edit details"]] : []),
+              ...(canReview && declaration.pendingCorrectionRequestId ? [["correct", "Review correction"]] : []),
               ...(bank && declaration.status === "DRAFT" ? [["submit", "Submit"]] : []),
-              ...(bank && declaration.status === "SUBMITTED" ? [["unsubmit", "Unsubmit"]] : []),
-              ...(hospital && declaration.status === "SUBMITTED" && !declaration.pendingCorrectionRequestId ? [["request", "Request correction"]] : [])
+              ...(bank && declaration.status === "SUBMITTED" ? [["unsubmit", "Unsubmit"]] : [])
             ];
             return (
               <tr key={declaration.declarationId}>
@@ -364,7 +435,7 @@ export default function DeclarationsPage() {
         </DataTable>
         <LoadMore list={list} label="declarations" />
       </div>
-      {(hospital || canReview) && (
+      {canReview && (
         <div className="section-card mt-4">
           <div className="card-head"><strong>Correction requests</strong></div>
           <Alert message={corrections.error} />
@@ -390,7 +461,8 @@ export default function DeclarationsPage() {
         </div>
       )}
       {modal?.type === "new" && <NewDeclarationModal couples={modal.couples} signers={signers} hospitals={hospitals}onClose={() => setModal(null)} onSaved={finish} />}
-      {modal?.type === "preview" && <DeclarationPreviewModal {...modal.paper} onClose={() => setModal(null)} />}
+      {modal?.type === "preview" && <DeclarationDocumentModal {...modal.paper} onClose={() => setModal(null)} />}
+      {modal?.type === "edit" && <EditDeclarationModal declaration={modal.declaration} onClose={() => setModal(null)} onSaved={text => { setModal(null); setMessage({ type: "success", text }); list.reload(); }} />}
       {modal?.type === "request" && <CorrectionRequestModal declaration={modal.declaration} revisionOf={modal.revisionOf} onClose={() => setModal(null)} onSaved={finish} />}
       {modal?.type === "review" && <ReviewCorrectionModal request={modal.request} onClose={() => setModal(null)} onSaved={finish} />}
     </>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Alert, DataTable, Icon, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest, downloadFile } from "@/lib/api";
-import { roleLabel } from "@/lib/format";
+import { localDateTime, roleLabel } from "@/lib/format";
 
 const EMPTY = { action: "", role: "", entity: "", from: "", to: "" };
 const ROLES = ["SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF", "HOSPITAL_USER", "CHAIN_CEO"];
@@ -12,7 +12,7 @@ const readable = value => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2"
 
 function AuditDetailModal({ entry, onClose }) {
   const rows = [
-    ["Time", entry.createdAt ? new Date(entry.createdAt).toLocaleString() : "—"],
+    ["Time", localDateTime(entry.createdAt)],
     ["Action", entry.action], ["User ID", entry.userId || "system"], ["Role", entry.role ? roleLabel(entry.role) : "—"],
     ["Entity", entry.entity || "—"], ["Entity ID", entry.entityId || "—"], ["IP address", entry.ip || "—"],
     ...Object.entries(entry.newValues || {}).map(([key, value]) => [readable(key), String(value)])
@@ -85,7 +85,7 @@ export default function AuditPage() {
         <DataTable headers={["Time", "User", "Role", "Action", "Entity", "Summary", ""]} empty={list.loading ? "Loading audit events…" : "No audit actions recorded"}>
           {list.records.map((entry, index) => (
             <tr key={entry._id || index}>
-              <td>{entry.createdAt ? new Date(entry.createdAt).toLocaleString() : ""}</td>
+              <td>{localDateTime(entry.createdAt)}</td>
               <td>{entry.username || entry.userId || "system"}</td>
               <td>{entry.role ? roleLabel(entry.role) : "—"}</td>
               <td><span className="nl-pill nl-pill-action">{entry.action}</span></td>

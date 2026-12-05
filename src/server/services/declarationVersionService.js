@@ -108,6 +108,17 @@ function buildNextVersionSnapshot(declaration, proposedChanges, metadata) {
   return prior;
 }
 
+// ART Bank manual edit: the next version with already-validated declarationData changes merged in.
+// "wife" and "husband" are merged field by field so untouched parts are kept.
+function buildManualEditSnapshot(declaration, changes, metadata) {
+  const next = makeSnapshot(declaration, getEffectiveDeclarationVersion(declaration) + 1, metadata);
+  for (const [field, value] of Object.entries(deepClone(changes))) {
+    if (["wife", "husband"].includes(field)) next.declarationData[field] = { ...(next.declarationData[field] || {}), ...value };
+    else next.declarationData[field] = value;
+  }
+  return next;
+}
+
 // The only persistence helper exposed for snapshots is insert-only. All
 // correction approval writes should pass their transaction session here.
 async function persistDeclarationVersion(snapshot, options = {}) {
@@ -128,5 +139,6 @@ module.exports = {
   isSignatureCurrentForDeclaration,
   buildInitialVersionSnapshot,
   buildNextVersionSnapshot,
+  buildManualEditSnapshot,
   persistDeclarationVersion
 };

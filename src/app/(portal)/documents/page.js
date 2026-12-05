@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AttachmentSlots, addSlot, newSlots } from "@/components/AttachmentSlots";
+import { HospitalDonorFinder } from "@/components/HospitalDonorProfile";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment } from "@/lib/api";
@@ -76,7 +77,6 @@ function DonorDocumentsModal({ onClose, onSaved }) {
   const [donors, setDonors] = useState(null);
   const [donorHint, setDonorHint] = useState("Search for a donor first");
   const [donorId, setDonorId] = useState("");
-  const [label, setLabel] = useState("");
   const [slots, setSlots] = useState(newSlots());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -118,7 +118,11 @@ function DonorDocumentsModal({ onClose, onSaved }) {
     try {
       const chosen = checkSlots(slots);
       if (chosen.some(slot => !slot.label.trim())) throw new Error("Choose a document type for each file, or create a new one.");
-      await uploadPackage({ hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donorId, category: "DONOR_DOCUMENT", label: label.trim() }, chosen);
+      // The package is named from the chosen document types and the donor, e.g. "Blood Reports, Aadhar Card · B-ve/0000".
+      const donor = (donors || []).find(item => item.donorId === donorId);
+      const types = [...new Set(chosen.map(slot => slot.label.trim()))].join(", ");
+      const label = [types, donor?.manualDonorId || donor?.uhid].filter(Boolean).join(" · ").slice(0, 160);
+      await uploadPackage({ hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donorId, category: "DONOR_DOCUMENT", label }, chosen);
       onSaved();
     } catch (saveError) { setError(saveError.message); setSaving(false); }
   };
@@ -139,10 +143,6 @@ function DonorDocumentsModal({ onClose, onSaved }) {
           </select>
         </div>
         <div className="col-12">
-          <label className="form-label" htmlFor="docLabel">Package label</label>
-          <input id="docLabel" className="form-control" maxLength={160} placeholder="Blood-related documents and supporting affidavits" required value={label} onChange={event => setLabel(event.target.value)} />
-        </div>
-        <div className="col-12">
           <div className="d-flex justify-content-between align-items-center mb-2">
             <strong>Donor documents</strong>
             <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => addSlot(slots, setSlots, setError)}>Add file</button>
@@ -152,6 +152,39 @@ function DonorDocumentsModal({ onClose, onSaved }) {
         <p className="small text-secondary mb-0">Files are privately stored, linked to the donor ID, and visible to a hospital only when that donor&apos;s vial has been sent to its centre.</p>
       </form>
     </Modal>
+  );
+}
+
+// Whose document is this? Donor files show the donor's Donor ID and UHID; couple ID files the case;
+// other packages their hospital and centre.
+function LinkedTo({ item }) {
+  if (["DONOR_DOCUMENT", "DONOR_AADHAAR"].includes(item.category)) {
+    return (
+      <div className="document-linked">
+        <span className="document-linked-kind">{item.category === "DONOR_AADHAAR" ? "Donor · Aadhaar" : "Donor"}</span>
+        <div className="d-flex flex-wrap align-items-center gap-1">
+          {item.donorManualId ? <span className="nl-donor-id"><Icon name="lock-fill" />{item.donorManualId}</span> : null}
+          {item.donorUhid ? <IdTag value={item.donorUhid} icon="fingerprint" tone="slate" /> : null}
+          {!item.donorManualId && !item.donorUhid && <span className="text-secondary small">Donor record not found</span>}
+        </div>
+      </div>
+    );
+  }
+  if (item.category === "IDENTITY_DOCUMENT") {
+    return (
+      <div className="document-linked">
+        <span className="document-linked-kind">Couple case</span>
+        <div className="d-flex flex-wrap align-items-center gap-1">{item.relatedId && <IdTag value={item.relatedId} icon="people" tone="slate" />}<span className="small text-secondary">{item.hospitalId}</span></div>
+      </div>
+    );
+  }
+  return (
+    <div className="document-linked">
+      <span className="document-linked-kind">{item.category === "BATCH_DOCUMENT" ? "Batch" : "Hospital / centre"}</span>
+      <div className="d-flex flex-wrap align-items-center gap-1">
+        {item.category === "BATCH_DOCUMENT" && item.relatedId ? <IdTag value={item.relatedId} icon="layers" tone="slate" /> : <IdTag value={`${item.hospitalId} / ${item.centreId}`} icon="hospital" tone="slate" />}
+      </div>
+    </div>
   );
 }
 
@@ -170,8 +203,9 @@ function PackageId({ id }) {
 
 export default function DocumentsPage() {
   const { user } = useSession();
-  const hospital = user.role === "HOSPITAL_USER", bank = canOperateBank(user);
-  const list = usePagedList("/attachments");
+  const hospital = user.role === "HOSPITAL_USER", bank = canOperateBank(user), superAdmin = user.role === "SUPER_ADMIN";
+  const [search, setSearch] = useState("");
+  const list = usePagedList("/attachments", { q: search.trim() });
   const hospitals = useLoader(async () => (bank ? (await apiRequest("/hospitals")).data || [] : []), [bank]);
   const [modal, setModal] = useState(null);
   const [message, setMessage] = useState(null);
@@ -190,6 +224,28 @@ export default function DocumentsPage() {
     } catch (error) { setMessage({ type: "danger", text: error.message }); }
   };
 
+  // Super Admin only: remove a wrongly attached file, or a whole package. Cannot be undone.
+  const removeFile = async (item, file) => {
+    const last = (item.files || []).length === 1;
+    if (!window.confirm(`Delete "${file.label || file.originalName}" from "${item.label || item.attachmentId}"?${last ? "\n\nIt is the only file, so the whole package will be removed." : ""}\n\nThis cannot be undone.`)) return;
+    setMessage(null);
+    try {
+      const result = await apiRequest(`/attachments/${encodeURIComponent(item.attachmentId)}/files/${encodeURIComponent(file.fileId)}`, { method: "DELETE" });
+      setMessage({ type: "success", text: result.message });
+      list.reload();
+    } catch (error) { setMessage({ type: "danger", text: error.message }); }
+  };
+  const removePackage = async item => {
+    const count = (item.files || []).length;
+    if (!window.confirm(`Delete the whole package "${item.label || item.attachmentId}" and its ${count} file${count === 1 ? "" : "s"}?\n\nThis cannot be undone.`)) return;
+    setMessage(null);
+    try {
+      const result = await apiRequest(`/attachments/${encodeURIComponent(item.attachmentId)}`, { method: "DELETE" });
+      setMessage({ type: "success", text: result.message });
+      list.reload();
+    } catch (error) { setMessage({ type: "danger", text: error.message }); }
+  };
+
   return (
     <>
       <PageTitle title={hospital ? "My submitted documents" : "Documents"} subtitle={hospital ? "Your centre's files and donor documents for stock in your care" : "Private file storage with hospital-scoped visibility"} action={bank && <div>
@@ -198,24 +254,40 @@ export default function DocumentsPage() {
       </div>} />
       <Alert message={message?.text} type={message?.type} onClose={() => setMessage(null)} />
       <Alert message={list.error} />
+      {hospital && <HospitalDonorFinder />}
       <div className="section-card documents-list-card">
-        <DataTable headers={["Package", "Label", "Hospital / centre / donor", "Files", "Visibility", "Action"]} empty={list.loading ? "Loading documents…" : "No records yet"}>
+        <div className="card-head flex-wrap gap-2">
+          <label className="inventory-search mb-0" style={{ maxWidth: 420, flex: "1 1 280px" }}>
+            <Icon name="search" />
+            <input type="search" className="form-control" aria-label="Search documents" placeholder={hospital ? "Search label, case ID or file name" : "Search label, case / batch ID, donor UHID or ID, hospital or file name"} value={search} onChange={event => setSearch(event.target.value)} />
+          </label>
+          <span className="small text-secondary">{list.pagination ? `${list.pagination.total} package${list.pagination.total === 1 ? "" : "s"}` : ""}</span>
+        </div>
+        <DataTable headers={["Package", "Label", "Linked to", "Files", "Visibility", "Action"]} empty={list.loading ? "Loading documents…" : search.trim() ? "No documents match this search" : "No records yet"}>
           {list.records.map(item => (
             <tr key={item.attachmentId}>
               <td><PackageId id={item.attachmentId} /></td>
               <td><div className="document-label">{item.label || item.category}</div></td>
-              <td>{item.category === "DONOR_DOCUMENT" ? <span className="nl-donor-id"><Icon name="lock-fill" />{item.relatedId}</span> : <IdTag value={`${item.hospitalId} / ${item.centreId}`} icon="hospital" tone="slate" />}</td>
+              <td><LinkedTo item={item} /></td>
               <td>
                 <div className="document-file-list">
                   {(item.files || []).length ? item.files.map(file => (
-                    <button key={file.fileId} className="btn btn-sm document-file-link" type="button" title={`Download ${file.originalName}`} onClick={() => downloadAttachment(item.attachmentId, file.fileId, file.originalName).catch(error => setMessage({ type: "danger", text: error.message }))}>
-                      <Icon name="download" /><span>{file.label || file.originalName}</span>
-                    </button>
+                    <span key={file.fileId} className="d-inline-flex align-items-center gap-1">
+                      <button className="btn btn-sm document-file-link" type="button" title={`Download ${file.originalName}`} onClick={() => downloadAttachment(item.attachmentId, file.fileId, file.originalName).catch(error => setMessage({ type: "danger", text: error.message }))}>
+                        <Icon name="download" /><span>{file.label || file.originalName}</span>
+                      </button>
+                      {superAdmin && <button type="button" className="record-action-btn danger" title={`Delete file ${file.label || file.originalName}`} aria-label={`Delete file ${file.label || file.originalName}`} onClick={() => removeFile(item, file)}><Icon name="x-lg" /></button>}
+                    </span>
                   )) : "No files"}
                 </div>
               </td>
               <td><Badge status={item.status} label={item.status === "SUBMITTED" ? "Submitted (hospital visible)" : item.status === "UNSUBMITTED" ? "Unsubmitted (bank only)" : undefined} /></td>
-              <td>{bank && item.category !== "DONOR_DOCUMENT" && <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}>{item.status === "SUBMITTED" ? "Unsubmit" : "Submit to centre"}</button>}</td>
+              <td>
+                <div className="d-flex align-items-center gap-2">
+                  {bank && item.category !== "DONOR_DOCUMENT" && <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}>{item.status === "SUBMITTED" ? "Unsubmit" : "Submit to centre"}</button>}
+                  {superAdmin && <button type="button" className="record-action-btn danger" title="Delete this package and all its files" aria-label={`Delete package ${item.label || item.attachmentId}`} onClick={() => removePackage(item)}><Icon name="trash3" /></button>}
+                </div>
+              </td>
             </tr>
           ))}
         </DataTable>

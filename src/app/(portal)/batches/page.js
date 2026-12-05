@@ -63,7 +63,7 @@ function NewBatchModal({ onClose, onSaved }) {
       const next = nextAllowedCollection(last);
       const minimum = next.toISOString().slice(0, 10);
       setMinimumDate(minimum);
-      setHint(`Last collection: ${last.toLocaleDateString()}. Next date allowed: ${next.toLocaleDateString()}.`);
+      setHint(`Last collection: ${localDate(last)}. Next date allowed: ${localDate(next)}.`);
       setForm(current => (current.collectionAt && current.collectionAt < minimum ? { ...current, collectionAt: minimum } : current));
     } else {
       setMinimumDate("");
@@ -167,7 +167,7 @@ export default function BatchesPage() {
     setMessage(null);
     const end = batch.quarantineEnd ? new Date(batch.quarantineEnd) : null;
     if (!end || Number.isNaN(end.getTime())) return setMessage({ type: "danger", text: "This batch has no valid quarantine end date. It cannot be released until its record is corrected." });
-    if (end > new Date()) return setMessage({ type: "warning", text: `This batch is still quarantined. It can be released after ${end.toLocaleString()}.` });
+    if (end > new Date()) return setMessage({ type: "warning", text: `This batch is still quarantined. It can be released after ${localDate(end)}.` });
     try {
       await apiRequest(`/batches/${encodeURIComponent(batch.batchId)}/release`, { method: "POST", body: {} });
       list.reload();

@@ -6,7 +6,9 @@ const IdSequence = require("../models/IdSequence");
 const Vial = require("../models/Vial");
 const AuthorizedSigner = require("../models/AuthorizedSigner");
 const Signature = require("../models/Signature");
-const { getEffectiveDeclarationVersion, isSignatureCurrentForDeclaration } = require("../services/declarationVersionService");
+const { getEffectiveDeclarationVersion, isSignatureCurrentForDeclaration, buildInitialVersionSnapshot, buildManualEditSnapshot, persistDeclarationVersion } = require("../services/declarationVersionService");
+const DeclarationVersion = require("../models/DeclarationVersion");
+const { audit: adminAudit } = require("../services/recordAdminService");
 const { formatDeclarationId } = require("../services/declarationIdService");
 const { withTransaction, RouteError, sendRouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
@@ -14,6 +16,8 @@ const { publicErrorMessage } = require("../services/errorResponseService");
 const Donor = require("../models/Donor");
 const asyncHandler = require("../middleware/asyncHandler");
 const { maskAadhaar } = require("../services/privacyService");
+// The ART Bank's fixed name and registration number (one source for server and screens).
+const { name: ART_BANK_NAME, registrationNumber: ART_BANK_REGISTRATION_NUMBER } = require("../../lib/artBankDetails.json");
 
 async function nextDeclarationId() {
   const year = new Date().getUTCFullYear();
@@ -132,11 +136,11 @@ router.post(
         const signerId = declarationData?.signerId;
         const signer = signerId ? await AuthorizedSigner.findOne({ signerId, status: "ACTIVE" }).session(session).lean() : null;
         if (!signer) throw new RouteError(400, "Select an active authorised signatory", "ACTIVE_SIGNER_REQUIRED");
-        // Declarations are signed by two doctors.
-        const signer2Id = declarationData?.signer2Id;
-        if (!signer2Id || signer2Id === signerId) throw new RouteError(400, "Select a second, different authorised signatory", "SECOND_SIGNER_REQUIRED");
-        const signer2 = await AuthorizedSigner.findOne({ signerId: signer2Id, status: "ACTIVE" }).session(session).lean();
-        if (!signer2) throw new RouteError(400, "Select an active second authorised signatory", "SECOND_SIGNER_REQUIRED");
+        // A second signatory (doctor) is optional; when chosen it must be a different, active signer.
+        const signer2Id = declarationData?.signer2Id || "";
+        if (signer2Id && signer2Id === signerId) throw new RouteError(400, "Choose two different authorised signatories, or leave the second one empty", "SECOND_SIGNER_INVALID");
+        const signer2 = signer2Id ? await AuthorizedSigner.findOne({ signerId: signer2Id, status: "ACTIVE" }).session(session).lean() : null;
+        if (signer2Id && !signer2) throw new RouteError(400, "Select an active second authorised signatory, or leave it empty", "SECOND_SIGNER_INVALID");
         const mappedVialIds = couple.mappedVialIds || [];
         const mappedVials = await Vial.find({ vialId: { $in: mappedVialIds } }).select("vialId donorId hospitalId centreId status").session(session).lean();
         if (!mappedVialIds.length || mappedVials.length !== mappedVialIds.length || mappedVials.some(v => v.hospitalId !== couple.hospitalId || v.centreId !== couple.centreId || v.status !== "MAPPED_USED") || new Set(mappedVials.map(v => v.donorId)).size !== 1) {
@@ -169,6 +173,9 @@ router.post(
             donorUhid: linkedDonor.uhid || "",
             donorName: linkedDonor.name,
             donorAge,
+            // The bank's name and ART registration number are fixed, never typed per declaration.
+            bankName: ART_BANK_NAME,
+            bankRegistrationNumber: ART_BANK_REGISTRATION_NUMBER,
             // Names and masked IDs come from the couple case, not from typed input.
             patientName: couple.wife?.name || couple.husband?.name || "",
             wife: { name: couple.wife?.name || "", idType: couple.wife?.idType || "", idNumber: maskAadhaar(couple.wife?.idNumber || "") },
@@ -185,8 +192,10 @@ router.post(
           vialIds: mappedVialIds,
           signerId,
           signerSnapshot: { signerId: signer.signerId, name: signer.name, designation: signer.designation, version: signer.version, imageOriginalName: signer.imageOriginalName },
-          signer2Id,
-          signer2Snapshot: { signerId: signer2.signerId, name: signer2.name, designation: signer2.designation, version: signer2.version, imageOriginalName: signer2.imageOriginalName }
+          ...(signer2 ? {
+            signer2Id,
+            signer2Snapshot: { signerId: signer2.signerId, name: signer2.name, designation: signer2.designation, version: signer2.version, imageOriginalName: signer2.imageOriginalName }
+          } : {})
         }], { session });
         await recordOperationalEvent({ actorId: String(req.user.id), role: req.user.role, event: "DECLARATION_CREATED", entityId: declarationId, metadata: { status: "DRAFT", hospitalId: couple.hospitalId, centreId: couple.centreId }, ip: req.ip, session });
         return created;
@@ -372,5 +381,101 @@ router.post("/:declarationId/unsubmit", requireAuth, allowRoles("SUPER_ADMIN", "
   });
   res.json({ success: true, message: "Declaration returned to draft", data: declaration });
 }));
+
+// =====================================================
+// ART BANK MANUAL EDIT
+// PUT /api/declarations/:declarationId/details
+// Lets the ART Bank correct details a hospital entered wrongly (names, ID numbers,
+// registration / sample IDs, dates). Each edit becomes a new version; the previous
+// version stays in the history and the change is audited. Signed declarations, and
+// ones with a pending hospital correction request, cannot be edited this way.
+// =====================================================
+const ID_TYPES = ["Aadhaar", "Passport", "Voter ID", "Driving licence", "Other approved ID"];
+const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
+const isClock = value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+function readManualEdit(body) {
+  const fail = message => { throw new RouteError(400, message, "INVALID_DECLARATION_EDIT"); };
+  if (!body || typeof body !== "object" || Array.isArray(body)) fail("Edit details are required");
+  const allowed = new Set(["registrationId", "sampleId", "sampleDate", "sampleTime", "date", "reportTime", "donorAadhaarFirst", "donorAadhaarLast", "wife", "husband", "reason"]);
+  const unknown = Object.keys(body).filter(key => !allowed.has(key));
+  if (unknown.length) fail(`These fields cannot be edited: ${unknown.join(", ")}`);
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (reason.length < 3 || reason.length > 300) fail("Give a short reason for the edit (3–300 characters)");
+  const changes = {};
+  const text = (field, max) => {
+    if (body[field] === undefined) return;
+    if (typeof body[field] !== "string" || body[field].trim().length > max) fail(`${field} must be text up to ${max} characters`);
+    changes[field] = body[field].trim();
+  };
+  text("registrationId", 60);
+  text("sampleId", 40);
+  for (const field of ["sampleDate", "date"]) if (body[field] !== undefined) { if (!isDay(body[field])) fail(`${field} must be a valid date`); changes[field] = body[field]; }
+  for (const field of ["sampleTime", "reportTime"]) if (body[field] !== undefined) { if (body[field] !== "" && !isClock(body[field])) fail(`${field} must be a time like 14:30`); changes[field] = body[field]; }
+  if (body.donorAadhaarFirst !== undefined || body.donorAadhaarLast !== undefined) {
+    if (!/^\d{2}$/.test(String(body.donorAadhaarFirst || "")) || !/^\d{2}$/.test(String(body.donorAadhaarLast || ""))) fail("Enter exactly two donor Aadhaar digits at each end");
+    changes.aadhaarMasked = `${body.donorAadhaarFirst}••••••••${body.donorAadhaarLast}`;
+  }
+  for (const partner of ["wife", "husband"]) {
+    const value = body[partner];
+    if (value === undefined) continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${partner} details are invalid`);
+    const person = {};
+    if (value.name !== undefined) { if (typeof value.name !== "string" || value.name.trim().length > 160) fail(`${partner} name is invalid`); person.name = value.name.trim(); }
+    if (value.idType !== undefined) { if (value.idType !== "" && !ID_TYPES.includes(value.idType)) fail(`${partner} ID type is invalid`); person.idType = value.idType; }
+    if (value.idNumber !== undefined) {
+      if (typeof value.idNumber !== "string" || value.idNumber.trim().length > 160) fail(`${partner} ID number is invalid`);
+      const number = value.idNumber.trim();
+      const type = person.idType ?? value.idType;
+      // Full Aadhaar numbers are never stored: 12 digits are masked; an already-masked value is kept.
+      if (type === "Aadhaar" && /^\d+$/.test(number)) {
+        if (number.length !== 12) fail(`${partner} Aadhaar must be 12 digits`);
+        person.idNumber = maskAadhaar(number);
+      } else person.idNumber = number;
+    }
+    changes[partner] = person;
+  }
+  if (!Object.keys(changes).length) fail("Change at least one detail");
+  return { changes, reason };
+}
+
+const editVersionFilter = version => (version === 1
+  ? { $or: [{ currentVersion: 1 }, { currentVersion: { $exists: false } }, { currentVersion: null }] }
+  : { currentVersion: version });
+
+router.put("/:declarationId/details", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_ADMIN"), async (req, res) => {
+  try {
+  const { changes, reason } = readManualEdit(req.body);
+  const result = await withTransaction(async session => {
+    const declaration = await Declaration.findOne({ declarationId: req.params.declarationId }).session(session);
+    if (!declaration) throw new RouteError(404, "Declaration not found", "DECLARATION_NOT_FOUND");
+    if (declaration.pendingCorrectionRequestId) throw new RouteError(409, "A hospital correction request is pending for this declaration. Review it first.", "CORRECTION_REQUEST_PENDING");
+    if (await Signature.exists({ declarationId: declaration.declarationId, valid: { $ne: false } }).session(session)) {
+      throw new RouteError(409, "This declaration has been signed, so it cannot be edited directly. Use a correction request.", "DECLARATION_SIGNED");
+    }
+    const baseVersion = getEffectiveDeclarationVersion(declaration);
+    const metadata = { createdBy: String(req.user.id) };
+    // Keep the version being replaced in the history (older declarations may not have stored it yet).
+    if (!await DeclarationVersion.exists({ declarationId: declaration.declarationId, version: baseVersion }).session(session)) {
+      await persistDeclarationVersion(baseVersion === 1 ? buildInitialVersionSnapshot(declaration, metadata) : { ...buildManualEditSnapshot(declaration, {}, metadata), version: baseVersion }, { session });
+    }
+    const snapshot = buildManualEditSnapshot(declaration, changes, metadata);
+    if (changes.wife?.name !== undefined) snapshot.declarationData.patientName = changes.wife.name || snapshot.declarationData.husband?.name || "";
+    const updated = await Declaration.findOneAndUpdate(
+      { _id: declaration._id, pendingCorrectionRequestId: null, ...editVersionFilter(baseVersion) },
+      { $set: { declarationData: snapshot.declarationData, currentVersion: snapshot.version } },
+      { new: true, session, runValidators: true }
+    );
+    if (!updated) throw new RouteError(409, "The declaration changed while saving. Reload and try again.", "DECLARATION_EDIT_CONFLICT");
+    await persistDeclarationVersion(snapshot, { session });
+    await adminAudit(req, session, "DECLARATION_EDITED", "Declaration", declaration.declarationId, `Declaration edited by ${req.user.role === "SUPER_ADMIN" ? "Super Admin" : "ART Bank Admin"}: ${reason}`,
+      { fromVersion: baseVersion, toVersion: snapshot.version, fields: Object.keys(changes) });
+    return updated;
+  });
+  res.json({ success: true, message: `Declaration updated (now version ${result.currentVersion})`, data: result });
+  } catch (error) {
+    return sendRouteError(res, error, { message: "Failed to update declaration", errorCode: "DECLARATION_EDIT_ERROR" });
+  }
+});
 
 module.exports = router;
