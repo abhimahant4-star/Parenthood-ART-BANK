@@ -1023,9 +1023,13 @@ test("staff attachment APIs limit identity documents to the uploader while admin
   assert.equal(deniedVisibility.body.errorCode, "ATTACHMENT_NOT_FOUND");
   assert.equal((await Attachment.findOne({ attachmentId: fixtures[0].attachmentId }).lean()).status, "DRAFT");
 
+  // Staff can reach their own donor Aadhaar upload, but donor Aadhaar cards are never shared with hospitals.
   const ownVisibility = await request(`/api/attachments/${encodeURIComponent(fixtures[2].attachmentId)}/visibility`, staffToken, "PATCH", { status: "SUBMITTED" });
-  assert.equal(ownVisibility.status, 200);
-  assert.equal(ownVisibility.body.data.status, "SUBMITTED");
+  assert.equal(ownVisibility.status, 409);
+  assert.equal(ownVisibility.body.errorCode, "DONOR_AADHAAR_NOT_SHAREABLE");
+  const bankDocVisibility = await request(`/api/attachments/${encodeURIComponent(fixtures[3].attachmentId)}/visibility`, staffToken, "PATCH", { status: "SUBMITTED" });
+  assert.equal(bankDocVisibility.status, 200);
+  assert.equal(bankDocVisibility.body.data.status, "SUBMITTED");
 });
 
 test("hospital attachment list and download never expose donor Aadhaar scans", async () => {
@@ -1097,9 +1101,18 @@ test("couple registration requires one partner's ID, limits Aadhaar to 12 digits
   const noId = await request("/api/couples", hospitalToken, "POST", { ...body, husband: { name: "Synthetic Partner One", idType: "", idNumber: "" } });
   assert.equal(noId.status, 400);
   assert.equal(noId.body.errorCode, "IDENTITY_REQUIRED");
+  // The other partner is optional: an ID type without a number is ignored, and a partner may be left empty.
   const typeWithoutNumber = await request("/api/couples", hospitalToken, "POST", { ...body, wife: { name: "Synthetic Partner Two", idType: "Voter ID", idNumber: "" } });
-  assert.equal(typeWithoutNumber.status, 400);
-  assert.equal(typeWithoutNumber.body.errorCode, "IDENTITY_NUMBER_REQUIRED");
+  assert.equal(typeWithoutNumber.status, 201);
+  tracked.couples.push(typeWithoutNumber.body.data.coupleId);
+  assert.equal(typeWithoutNumber.body.data.wife.idType, "");
+  const onlyOnePartner = await request("/api/couples", hospitalToken, "POST", { hospitalId, centreId, wife: { name: "Synthetic Partner Two", idType: "Passport", idNumber: "P-200" } });
+  assert.equal(onlyOnePartner.status, 201);
+  tracked.couples.push(onlyOnePartner.body.data.coupleId);
+  assert.equal(onlyOnePartner.body.data.husband.name, "");
+  const idWithoutName = await request("/api/couples", hospitalToken, "POST", { hospitalId, centreId, husband: { name: "", idType: "Passport", idNumber: "P-300" } });
+  assert.equal(idWithoutName.status, 400);
+  assert.equal(idWithoutName.body.errorCode, "PARTNER_NAME_REQUIRED");
   const passportOnly = await request("/api/couples", hospitalToken, "POST", body);
   assert.equal(passportOnly.status, 201);
   tracked.couples.push(passportOnly.body.data.coupleId);
@@ -2063,4 +2076,55 @@ test("hospital donor lookup shows only donors in its own stock, without name, Aa
   assert.equal(notMine.status, 404);
   const bankDenied = await request(`/api/attachments/hospital-donors?q=x`, bankToken);
   assert.equal(bankDenied.status, 403);
+});
+
+test("donor documents stay with the ART Bank until submitted, can be unsubmitted, and donor Aadhaar cards cannot be shared", async () => {
+  const donor = await createDonor();
+  const manualDonorId = `SH-${crypto.randomUUID().slice(0, 8)}`;
+  tracked.manualDonorIds.push(manualDonorId);
+  await Donor.updateOne({ donorId: donor.donorId }, { $set: { manualDonorId } });
+  await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: hospitalId, centre: centreId, donorId: donor.donorId });
+  const docId = `TEST-ATTACH-SHARE-${runId}-${crypto.randomUUID()}`;
+  const aadhaarId = `TEST-ATTACH-SHAREAAD-${runId}-${crypto.randomUUID()}`;
+  tracked.attachments.push(docId, aadhaarId);
+  const file = label => ({ fileId: crypto.randomUUID(), originalName: `${label}.pdf`, label, storageName: `${crypto.randomUUID()}.enc`, mimeType: "application/pdf", size: 10 });
+  await Attachment.create([
+    { attachmentId: docId, hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donor.donorId, category: "DONOR_DOCUMENT", label: "Aadhar Card", status: "DRAFT", files: [file("Aadhar Card")] },
+    { attachmentId: aadhaarId, hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donor.donorId, category: "DONOR_AADHAAR", label: "Aadhaar", status: "DRAFT", files: [file("Aadhaar")] }
+  ]);
+  const hospitalSees = async () => (await request(`/api/attachments/hospital-donor?donor=${encodeURIComponent(manualDonorId)}`, hospitalToken)).body.data.documents.map(item => item.attachmentId);
+
+  assert.deepEqual(await hospitalSees(), []);
+  const submitted = await request(`/api/attachments/${encodeURIComponent(docId)}/visibility`, superAdminToken, "PATCH", { status: "SUBMITTED" });
+  assert.equal(submitted.status, 200);
+  assert.deepEqual(await hospitalSees(), [docId]);
+  const unsubmitted = await request(`/api/attachments/${encodeURIComponent(docId)}/visibility`, superAdminToken, "PATCH", { status: "DRAFT" });
+  assert.equal(unsubmitted.status, 200);
+  assert.deepEqual(await hospitalSees(), []);
+
+  const aadhaar = await request(`/api/attachments/${encodeURIComponent(aadhaarId)}/visibility`, superAdminToken, "PATCH", { status: "SUBMITTED" });
+  assert.equal(aadhaar.status, 409);
+  assert.equal(aadhaar.body.errorCode, "DONOR_AADHAAR_NOT_SHAREABLE");
+});
+
+test("wrong passwords lock only that account; other accounts on the same network can still sign in", async () => {
+  const make = async label => {
+    const user = await User.create({
+      username: `phase1a-lock-${label}-${runId}-${crypto.randomUUID()}`,
+      passwordHash: await bcrypt.hash(`test-password-${runId}`, 4),
+      role: "HOSPITAL_USER", hospitalId, centreId, sessionVersion: 1, active: true
+    });
+    tracked.users.push(user._id);
+    return user;
+  };
+  const locked = await make("a");
+  const other = await make("b");
+  const statuses = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    statuses.push((await request("/api/auth/login", "", "POST", { username: locked.username, password: "wrong-test-password" })).status);
+  }
+  assert.deepEqual(statuses, [401, 401, 423, 423]);
+  const signedIn = await request("/api/auth/login", "", "POST", { username: other.username, password: `test-password-${runId}` });
+  assert.equal(signedIn.status, 200);
+  assert.ok(signedIn.body.data?.token || signedIn.body.token || signedIn.body.success);
 });

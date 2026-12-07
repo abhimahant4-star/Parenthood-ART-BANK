@@ -57,6 +57,20 @@ const applyCors = cors({
 // Requests are counted per client address for this server process.
 const rateBuckets = globalThis.__parenthoodRateBuckets || (globalThis.__parenthoodRateBuckets = new Map());
 
+// Failed sign-ins per client address. Only failures count, so colleagues sharing one office
+// connection are not blocked by each other; each account also locks itself after 3 wrong passwords.
+const LOGIN_FAILURES_PER_ADDRESS = 30;
+function loginFailuresExceeded(ip) {
+  const bucket = rateBuckets.get(`login-fail:${ip}`);
+  return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= LOGIN_FAILURES_PER_ADDRESS);
+}
+function countLoginFailure(ip) {
+  const key = `login-fail:${ip}`, now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+  else bucket.count += 1;
+}
+
 function isRateLimited(key, max, res) {
   const now = Date.now();
   let bucket = rateBuckets.get(key);
@@ -178,7 +192,10 @@ async function processRequest(req, res) {
 
   const message = { success: false, message: "Too many requests, please try again later", errorCode: "RATE_LIMITED" };
   if (isRateLimited(`all:${req.ip}`, 300, res)) return res.status(429).json(message);
-  if (req.path === "/api/auth/login" && isRateLimited(`login:${req.ip}`, 10, res)) return res.status(429).json(message);
+  const loginRequest = req.method === "POST" && req.path === "/api/auth/login";
+  if (loginRequest && loginFailuresExceeded(req.ip)) {
+    return res.status(429).json({ ...message, message: "Too many failed sign-in attempts from this network. Please try again in 15 minutes." });
+  }
 
   if (req.method === "GET" && req.path === "/api/health") {
     return res.json({ success: true, message: "Parenthood ART Bank API is running" });
@@ -194,6 +211,7 @@ async function processRequest(req, res) {
 
   await connectDatabase();
   const handled = await routeRequest(req, res);
+  if (loginRequest && [401, 423].includes(res.statusCode)) countLoginFailure(req.ip);
   if (handled === false && !res.headersSent && !res.writableEnded) {
     return res.status(404).json({ success: false, message: "API route not found", errorCode: "NOT_FOUND" });
   }

@@ -115,27 +115,18 @@ router.post(
         });
       }
 
-      if (!husband || typeof husband.name !== "string" || !husband.name.trim()) {
-        return res.status(400).json({
-          success: false,
-          message: "Husband name is required",
-          errorCode: "HUSBAND_REQUIRED"
-        });
+      // One partner must be complete (name, ID type and number); the other partner is optional.
+      for (const person of [husband, wife]) {
+        if (person !== undefined && person !== null && (typeof person !== "object" || Array.isArray(person))) {
+          return res.status(400).json({ success: false, message: "Partner details are invalid", errorCode: "INVALID_PARTNER" });
+        }
       }
-
-      if (!wife || typeof wife.name !== "string" || !wife.name.trim()) {
-        return res.status(400).json({
-          success: false,
-          message: "Wife name is required",
-          errorCode: "WIFE_REQUIRED"
-        });
-      }
-
-      const identity = person => ({
-        name: person.name.trim(),
-        idType: typeof person.idType === "string" ? person.idType.trim() : "",
-        idNumber: typeof person.idNumber === "string" ? person.idNumber.trim() : ""
-      });
+      const text = value => (typeof value === "string" ? value.trim() : "");
+      const identity = person => {
+        const idNumber = text(person?.idNumber);
+        // An ID type chosen without a number is treated as "no ID given" for that partner.
+        return { name: text(person?.name).slice(0, 160), idType: idNumber ? text(person?.idType) : "", idNumber };
+      };
       const partners = { husband: identity(husband), wife: identity(wife) };
       for (const person of Object.values(partners)) {
         if (person.idNumber && !person.idType) {
@@ -143,13 +134,6 @@ router.post(
             success: false,
             message: "Select an identity document type for each entered number",
             errorCode: "IDENTITY_TYPE_REQUIRED"
-          });
-        }
-        if (person.idType && !person.idNumber) {
-          return res.status(400).json({
-            success: false,
-            message: "Enter the document number for each selected ID type",
-            errorCode: "IDENTITY_NUMBER_REQUIRED"
           });
         }
         if (person.idNumber.length > 160) {
@@ -175,6 +159,13 @@ router.post(
           errorCode: "IDENTITY_REQUIRED"
         });
       }
+      if (Object.values(partners).some(person => person.idNumber && !person.name)) {
+        return res.status(400).json({
+          success: false,
+          message: "Enter the full name of the partner whose ID is given",
+          errorCode: "PARTNER_NAME_REQUIRED"
+        });
+      }
 
       const coupleId = await nextCoupleId();
       const storedIdentity = person => {
@@ -192,11 +183,11 @@ router.post(
           centreId,
           husband: {
             ...storedIdentity(partners.husband),
-            patientId: husband.patientId || null
+            patientId: typeof husband?.patientId === "string" ? husband.patientId : null
           },
           wife: {
             ...storedIdentity(partners.wife),
-            patientId: wife.patientId || null
+            patientId: typeof wife?.patientId === "string" ? wife.patientId : null
           },
           status: "REGISTERED",
           mappedVialIds: []

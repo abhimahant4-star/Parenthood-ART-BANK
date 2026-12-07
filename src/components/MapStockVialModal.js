@@ -2,7 +2,7 @@
 
 // Hospital "My Stock": map one unused vial to an existing couple case, or create the case here first.
 import { useEffect, useState } from "react";
-import { EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "./CoupleFields";
+import { COUPLE_FORM_HINT, EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "./CoupleFields";
 import { Alert, Icon, Modal } from "./ui";
 import { apiRequest, loadAll } from "@/lib/api";
 import { formatDate, validUploadFile } from "@/lib/format";
@@ -159,10 +159,11 @@ export function MapStockVialModal({ vial, user, onClose, onSaved }) {
           createdId
             ? <div className="alert alert-info small mb-0">Couple case <strong>{createdId}</strong> is created. Press &quot;Map vial&quot; to map the vial to it.</div>
             : <>
+              <div className="alert alert-info small py-2 mb-3"><Icon name="info-circle" className="me-1" />{COUPLE_FORM_HINT}</div>
               <PartnerFields prefix="w" title="Partner two (wife)" form={form} setForm={setForm} setFile={setWifeFile} />
               <hr />
               <PartnerFields prefix="h" title="Partner one (husband)" form={form} setForm={setForm} setFile={setHusbandFile} />
-              <p className="small text-secondary mt-3 mb-0">At least one partner&apos;s ID is required. Attaching the ID documents is optional; they are stored privately with the couple case.</p>
+              <p className="small text-secondary mt-3 mb-0">Attaching the ID documents is optional; they are stored privately with the couple case.</p>
             </>
         )}
       </form>

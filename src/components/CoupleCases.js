@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
-import { EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "@/components/CoupleFields";
+import { COUPLE_FORM_HINT, EMPTY_COUPLE_FORM, PartnerFields, coupleFromForm } from "@/components/CoupleFields";
 import { Alert, Badge, DataTable, Icon, IdTag, LoadMore, Modal, PageTitle, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment } from "@/lib/api";
 import { formatDate, validUploadFile, vialCount } from "@/lib/format";
@@ -54,11 +54,12 @@ function NewCoupleModal({ user, onClose, onSaved }) {
     </>}>
       <Alert message={error} />
       <form id="coupleForm" onSubmit={submit}>
+        <div className="alert alert-info small py-2 mb-3"><Icon name="info-circle" className="me-1" />{COUPLE_FORM_HINT}</div>
         <PartnerFields prefix="h" title="Partner one" form={form} setForm={setForm} setFile={setPartnerOneFile} />
         <hr />
         <PartnerFields prefix="w" title="Partner two" form={form} setForm={setForm} setFile={setPartnerTwoFile} />
       </form>
-      <p className="small text-secondary mt-3 mb-0"><strong>At least one partner&apos;s ID is required</strong>: choose the ID type and enter its number (Aadhaar, passport, voter ID, driving licence or another approved ID). Aadhaar numbers are up to 12 digits and are stored masked. Uploading a scan of the ID is optional and stored privately.</p>
+      <p className="small text-secondary mt-3 mb-0">Approved IDs: Aadhaar, passport, voter ID, driving licence or another approved ID. Aadhaar numbers are up to 12 digits and are stored masked. Uploading a scan of the ID is optional and stored privately.</p>
     </Modal>
   );
 }

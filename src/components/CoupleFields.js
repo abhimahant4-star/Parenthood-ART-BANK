@@ -13,9 +13,9 @@ export function PartnerFields({ prefix, title, form, setForm, setFile }) {
     <>
       <h6 className="mb-3">{title}</h6>
       <div className="row g-3">
-        <Field {...fieldProps} label="Full name" name={`${prefix}Name`} required />
-        <Field {...fieldProps} label={<>Identity document type <span className="text-danger" title="Required for at least one partner">*</span></>} name={`${prefix}Type`} choices={ID_TYPES} />
-        <Field {...fieldProps} label={<>Identity document number <span className="text-danger" title="Required for at least one partner">*</span></>} name={`${prefix}Number`} maxLength={isAadhaar ? 12 : 160} inputMode={isAadhaar ? "numeric" : "text"} pattern={isAadhaar ? "[0-9]{1,12}" : undefined} title={isAadhaar ? "Aadhaar numbers must contain no more than 12 digits." : undefined} />
+        <Field {...fieldProps} label="Full name" name={`${prefix}Name`} maxLength={160} />
+        <Field {...fieldProps} label="Identity document type" name={`${prefix}Type`} choices={ID_TYPES} />
+        <Field {...fieldProps} label="Identity document number" name={`${prefix}Number`} maxLength={isAadhaar ? 12 : 160} inputMode={isAadhaar ? "numeric" : "text"} pattern={isAadhaar ? "[0-9]{1,12}" : undefined} title={isAadhaar ? "Aadhaar numbers must contain no more than 12 digits." : undefined} />
         {setFile && (
           <div className="col-md-6">
             <label className="form-label" htmlFor={`${prefix}File`}>Identity document (optional, PDF/JPG/PNG, max 10 MB)</label>
@@ -27,13 +27,20 @@ export function PartnerFields({ prefix, title, form, setForm, setFile }) {
   );
 }
 
+// Shown above the two partners wherever a couple case is created.
+export const COUPLE_FORM_HINT = "Fill in at least one partner completely: full name, ID type and ID number. The other partner is optional.";
+
 // Turns the form into { husband, wife } or returns an error message.
+// One partner must be complete; the other may be left empty. An ID type without a number is ignored.
 export function coupleFromForm(form) {
-  const husband = { name: form.hName.trim(), idType: form.hType, idNumber: form.hNumber.trim() };
-  const wife = { name: form.wName.trim(), idType: form.wType, idNumber: form.wNumber.trim() };
-  if ([husband, wife].some(person => person.idType && !person.idNumber)) return { error: "Enter the document number for each selected ID type." };
+  const partner = prefix => {
+    const idNumber = form[`${prefix}Number`].trim();
+    return { name: form[`${prefix}Name`].trim(), idType: idNumber ? form[`${prefix}Type`] : "", idNumber };
+  };
+  const husband = partner("h"), wife = partner("w");
   if ([husband, wife].some(person => person.idNumber && !person.idType)) return { error: "Select the ID type for each entered document number." };
-  if (![husband, wife].some(person => person.idType && person.idNumber)) return { error: "Enter an ID type and number for at least one partner." };
+  if (![husband, wife].some(person => person.idType && person.idNumber)) return { error: "Fill in at least one partner: full name, ID type and ID number." };
+  if ([husband, wife].some(person => person.idNumber && !person.name)) return { error: "Enter the full name of the partner whose ID is given." };
   if ([husband, wife].some(person => person.idType === "Aadhaar" && person.idNumber && !/^\d{1,12}$/.test(person.idNumber))) return { error: "Aadhaar numbers must contain no more than 12 digits." };
   return { husband, wife };
 }

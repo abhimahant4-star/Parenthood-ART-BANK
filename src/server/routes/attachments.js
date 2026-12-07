@@ -207,10 +207,11 @@ router.post("/", requireAuth, allowRoles(...ALL_ROLES), (req, res, next) => {
     const textFields = ["hospitalId", "centreId", "relatedId", "category", "label"];
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || unsafeKeyIn(metadata)
         || textFields.some(field => metadata[field] !== undefined && typeof metadata[field] !== "string")
+        || (metadata.share !== undefined && typeof metadata.share !== "boolean")
         || (metadata.fileLabels !== undefined && (!Array.isArray(metadata.fileLabels) || metadata.fileLabels.some(item => typeof item !== "string")))) {
       return res.status(400).json({ success: false, message: "Attachment details are not valid", errorCode: "INVALID_ATTACHMENT_METADATA" });
     }
-    let { hospitalId, centreId, relatedId = "", category, label, fileLabels = [] } = metadata;
+    let { hospitalId, centreId, relatedId = "", category, label, fileLabels = [], share = false } = metadata;
     if (!category || !label || !req.files?.length || (category !== "DONOR_DOCUMENT" && (!hospitalId || !centreId))) {
       return res.status(400).json({ success: false, message: "Hospital, centre, category, package label and at least one file are required", errorCode: "ATTACHMENT_DATA_REQUIRED" });
     }
@@ -251,8 +252,9 @@ router.post("/", requireAuth, allowRoles(...ALL_ROLES), (req, res, next) => {
       }
       const [created] = await Attachment.create([{
         attachmentId, hospitalId, centreId, relatedId,
-        category, label, status: category === "DONOR_DOCUMENT" ? "SUBMITTED" : "DRAFT",
-        ...(category === "DONOR_DOCUMENT" ? { submittedBy: req.user.username, submittedAt: new Date() } : {}),
+        // Donor documents stay with the ART Bank until shared ("Share with hospitals now" or Submit later).
+        category, label, status: category === "DONOR_DOCUMENT" && share ? "SUBMITTED" : "DRAFT",
+        ...(category === "DONOR_DOCUMENT" && share ? { submittedBy: req.user.username, submittedAt: new Date() } : {}),
         createdBy: req.user.username, files
       }], { session });
       if (category === "BATCH_DOCUMENT") {
@@ -283,7 +285,8 @@ router.patch("/:attachmentId/visibility", requireAuth, allowRoles(...BANK_ROLES)
     const attachment = await withTransaction(async session => {
       const current = await Attachment.findOne(applyStaffAttachmentScope({ attachmentId: req.params.attachmentId }, req.user)).session(session);
       if (!current) throw new RouteError(404, "Attachment package not found", "ATTACHMENT_NOT_FOUND");
-      if (current.category === "DONOR_DOCUMENT") throw new RouteError(409, "Donor documents remain submitted and cannot be hidden", "DONOR_DOCUMENT_VISIBILITY_LOCKED");
+      // Donor Aadhaar cards from donor registration are never shared with hospitals.
+      if (current.category === "DONOR_AADHAAR") throw new RouteError(409, "Donor Aadhaar cards stay with the ART Bank and cannot be shared with hospitals", "DONOR_AADHAAR_NOT_SHAREABLE");
       current.status = req.body.status;
       current.submittedBy = req.body.status === "SUBMITTED" ? req.user.username : undefined;
       current.submittedAt = req.body.status === "SUBMITTED" ? new Date() : undefined;

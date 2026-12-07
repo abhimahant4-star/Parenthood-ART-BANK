@@ -115,7 +115,15 @@ export default function VialsPage() {
       : [["Vials in scope", inventoryTotal], ["Available at ART Bank", count("RELEASED", "AVAILABLE_AT_ART_BANK")], ["At hospitals", count("DISPATCHED", "UNUSED_AT_HOSPITAL")], ["Mapped / used", count("MAPPED_USED")]];
   const statuses = ALL_STATUSES.filter(status => !isHospital || !["CREATED", "QUARANTINED", "RELEASED", "AVAILABLE_AT_ART_BANK"].includes(status));
   const locations = [...new Set([...list.records.map(vial => vial.currentLocation), filters.location].filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
-  const columns = isHospital ? ["Donor ID", "UHID", "Vial", "Blood group", "Stock type", "Location", "Status", "Action"] : ceo ? ["Vial", "Hospital", "Centre", "Blood group", "Stock type", "Location", "Status"] : ["Batch ID", "Vial", "Donor ID", "UHID", "Blood group", "Stock type", "Location", "Status", ...(superAdmin ? ["Action"] : [])];
+  // Hospitals see one row per donor: vials of the same donor with the same status, stock type and
+  // location are counted together (mapping is by donor, so they are always mapped together).
+  const hospitalRows = isHospital ? [...list.records.reduce((groups, vial) => {
+    const key = [vial.donorManualId || vial.donorUhid || vial.vialId, vial.status, vial.stockClassification || "", vial.currentLocation || ""].join("|");
+    const group = groups.get(key);
+    if (group) group.vials.push(vial); else groups.set(key, { key, vial, vials: [vial] });
+    return groups;
+  }, new Map()).values()] : [];
+  const columns = isHospital ? ["Donor ID", "UHID", "Vials", "Blood group", "Stock type", "Location", "Status", "Action"] : ceo ? ["Vial", "Hospital", "Centre", "Blood group", "Stock type", "Location", "Status"] : ["Batch ID", "Vial", "Donor ID", "UHID", "Blood group", "Stock type", "Location", "Status", ...(superAdmin ? ["Action"] : [])];
   const setFilter = key => event => setFilters(current => ({ ...current, [key]: event.target.value }));
 
   return (
@@ -162,7 +170,7 @@ export default function VialsPage() {
           <div className="inventory-toolbar">
             <div className="inventory-heading">
               <strong>{isHospital ? "Hospital Vial Inventory" : ceo ? "Linked Hospital Vial Inventory" : "Individual Vial Inventory & Movement Ledger"}</strong>
-              <span className="inventory-count">{list.records.length} loaded · {list.pagination?.total ?? list.records.length} matching</span>
+              <span className="inventory-count">{isHospital ? `${list.records.length} vial${list.records.length === 1 ? "" : "s"} · ${hospitalRows.length} entr${hospitalRows.length === 1 ? "y" : "ies"}` : `${list.records.length} loaded · ${list.pagination?.total ?? list.records.length} matching`}</span>
             </div>
             <div className="inventory-filters">
               <label className="inventory-search"><Icon name="search" /><input type="search" className="form-control" placeholder={isHospital ? "Search donor ID, UHID or location" : ceo ? "Search location" : "Search batch, donor ID, UHID or location"} aria-label="Search vial inventory" value={filters.q} onChange={setFilter("q")} /></label>
@@ -183,19 +191,18 @@ export default function VialsPage() {
           </div>
           <div className="inventory-table-wrap">
             <DataTable headers={columns} empty={list.loading ? "Loading vials…" : "No vials match these filters."}>
-              {list.records.map(vial => {
+              {isHospital ? hospitalRows.map(({ key, vial, vials }) => (
+                <tr key={key}>
+                  <td>{vial.donorManualId || vial.donorUhid ? <button type="button" className="btn btn-link p-0 nl-donor-id text-decoration-none" title="Open donor profile and reports" onClick={() => setDonorProfile(vial.donorManualId || vial.donorUhid)}><Icon name="lock-fill" />{vial.donorManualId || "—"}</button> : "—"}</td>
+                  <td>{vial.donorUhid ? <IdTag value={vial.donorUhid} icon="fingerprint" /> : "—"}</td>
+                  <td><span className="nl-pill nl-pill-normal" title={`Vial no. ${vials.map(item => vialNumber(item) || "—").join(", ")}`}>{vials.length} vial{vials.length === 1 ? "" : "s"}</span></td>
+                  <td><BloodPill value={normalizeBloodGroup(vial.bloodGroup)} /></td><td><StockPill value={vial.stockClassification} /></td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td>
+                  <td>{vial.status === "UNUSED_AT_HOSPITAL" ? <button className="btn btn-sm btn-primary" type="button" onClick={() => setMapping(vial)}><Icon name="link-45deg" className="me-1" />{vials.length > 1 ? `Map ${vials.length} vials` : "Map vial"}</button> : <span className="text-secondary small">—</span>}</td>
+                </tr>
+              )) : list.records.map(vial => {
                 const blood = <BloodPill value={normalizeBloodGroup(vial.bloodGroup)} />;
                 const number = <span className="vial-number">{vialNumber(vial) || "—"}</span>;
                 const stockType = <StockPill value={vial.stockClassification} />;
-                if (isHospital) return (
-                  <tr key={vial.vialId}>
-                    <td>{vial.donorManualId || vial.donorUhid ? <button type="button" className="btn btn-link p-0 nl-donor-id text-decoration-none" title="Open donor profile and reports" onClick={() => setDonorProfile(vial.donorManualId || vial.donorUhid)}><Icon name="lock-fill" />{vial.donorManualId || "—"}</button> : "—"}</td>
-                    <td>{vial.donorUhid ? <IdTag value={vial.donorUhid} icon="fingerprint" /> : "—"}</td>
-                    <td><span className="vial-number">{vialNumber(vial) || "—"}</span></td>
-                    <td>{blood}</td><td>{stockType}</td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td>
-                    <td>{vial.status === "UNUSED_AT_HOSPITAL" ? <button className="btn btn-sm btn-primary" type="button" onClick={() => setMapping(vial)}><Icon name="link-45deg" className="me-1" />Map vial</button> : <span className="text-secondary small">—</span>}</td>
-                  </tr>
-                );
                 if (ceo) return <tr key={vial.vialId}><td>{number}</td><td>{hospitalName(vial.hospitalId)}</td><td>{vial.centreId || "—"}</td><td>{blood}</td><td>{stockType}</td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>;
                 return (
                   <tr key={vial.vialId}>
@@ -228,7 +235,7 @@ export default function VialsPage() {
       )}
       {records.element}
       {donorProfile && <HospitalDonorProfileModal donorKey={donorProfile} onClose={() => setDonorProfile("")} />}
-      {mapping && <MapStockVialModal vial={mapping} user={user} onClose={() => setMapping(null)} onSaved={(coupleId, warning) => { setMapping(null); setMapped({ type: warning ? "warning" : "success", text: `Vial mapped to couple case ${coupleId}. Full couple details are in the Couple cases tab.${warning ? ` ${warning}` : ""}` }); list.reload(); extras.reload(); }} />}
+      {mapping && <MapStockVialModal vial={mapping} user={user} onClose={() => setMapping(null)} onSaved={(coupleId, warning) => { setMapping(null); setMapped({ type: warning ? "warning" : "success", text: `Donor's vials mapped to couple case ${coupleId}. Full couple details are in the Couple cases tab.${warning ? ` ${warning}` : ""}` }); list.reload(); extras.reload(); }} />}
       {history && <VialHistoryModal vial={history} onClose={() => setHistory(null)} />}
     </>
   );

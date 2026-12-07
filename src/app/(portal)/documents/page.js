@@ -17,6 +17,8 @@ async function uploadPackage(metadata, chosen) {
   await apiRequest("/attachments", { method: "POST", formData });
 }
 
+const chosenHasAadhaar = slots => slots.some(slot => slot.file && /a{1,2}dh?a{1,2}r/i.test(slot.label || ""));
+
 function checkSlots(slots) {
   const chosen = slots.filter(slot => slot.file);
   if (!chosen.length) throw new Error("Add at least one PDF, JPG or PNG file.");
@@ -81,6 +83,7 @@ function DonorDocumentsModal({ onClose, onSaved }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [types, setTypes] = useState(DEFAULT_DOCUMENT_TYPES);
+  const [share, setShare] = useState(false);
   const version = useRef(0);
 
   useEffect(() => {
@@ -122,7 +125,7 @@ function DonorDocumentsModal({ onClose, onSaved }) {
       const donor = (donors || []).find(item => item.donorId === donorId);
       const types = [...new Set(chosen.map(slot => slot.label.trim()))].join(", ");
       const label = [types, donor?.manualDonorId || donor?.uhid].filter(Boolean).join(" · ").slice(0, 160);
-      await uploadPackage({ hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donorId, category: "DONOR_DOCUMENT", label }, chosen);
+      await uploadPackage({ hospitalId: "ART_BANK", centreId: "ART_BANK", relatedId: donorId, category: "DONOR_DOCUMENT", label, share }, chosen);
       onSaved();
     } catch (saveError) { setError(saveError.message); setSaving(false); }
   };
@@ -149,7 +152,14 @@ function DonorDocumentsModal({ onClose, onSaved }) {
           </div>
           <AttachmentSlots slots={slots} setSlots={setSlots} labelTitle="Document type" typeOptions={types} />
         </div>
-        <p className="small text-secondary mb-0">Files are privately stored, linked to the donor ID, and visible to a hospital only when that donor&apos;s vial has been sent to its centre.</p>
+        <div className="col-12">
+          <div className="form-check">
+            <input id="docShare" className="form-check-input" type="checkbox" checked={share} onChange={event => setShare(event.target.checked)} />
+            <label className="form-check-label" htmlFor="docShare">Share with hospitals now <span className="text-secondary">(hospitals holding this donor&apos;s vials can view and download)</span></label>
+          </div>
+          {share && chosenHasAadhaar(slots) && <div className="alert alert-warning small py-2 mt-2 mb-0"><Icon name="exclamation-triangle" className="me-1" />An Aadhaar card is in this upload. Hospitals will be able to see it.</div>}
+        </div>
+        <p className="small text-secondary mb-0">Files are privately stored and linked to the donor ID. If not shared now, they stay with the ART Bank until you press <strong>Submit to hospitals</strong> in the list. A hospital sees shared files only when that donor&apos;s vial has been sent to its centre.</p>
       </form>
     </Modal>
   );
@@ -218,6 +228,8 @@ export default function DocumentsPage() {
   };
   const toggle = async item => {
     setMessage(null);
+    const sharingAadhaar = item.status !== "SUBMITTED" && item.category === "DONOR_DOCUMENT" && chosenHasAadhaar((item.files || []).map(file => ({ file: true, label: `${file.label || ""} ${file.originalName || ""}` })));
+    if (sharingAadhaar && !window.confirm("This package contains an Aadhaar card. Hospitals holding this donor's vials will be able to see it.\n\nSubmit it to hospitals?")) return;
     try {
       await apiRequest(`/attachments/${encodeURIComponent(item.attachmentId)}/visibility`, { method: "PATCH", body: { status: item.status === "SUBMITTED" ? "DRAFT" : "SUBMITTED" } });
       list.reload();
@@ -281,10 +293,10 @@ export default function DocumentsPage() {
                   )) : "No files"}
                 </div>
               </td>
-              <td><Badge status={item.status} label={item.status === "SUBMITTED" ? "Submitted (hospital visible)" : item.status === "UNSUBMITTED" ? "Unsubmitted (bank only)" : undefined} /></td>
+              <td>{item.category === "DONOR_AADHAAR" ? <Badge status="DRAFT" label="ART Bank only" /> : <Badge status={item.status} label={item.status === "SUBMITTED" ? "Submitted (hospital visible)" : item.category === "DONOR_DOCUMENT" || item.status === "UNSUBMITTED" ? "Not submitted (ART Bank only)" : undefined} />}</td>
               <td>
                 <div className="d-flex align-items-center gap-2">
-                  {bank && item.category !== "DONOR_DOCUMENT" && <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}>{item.status === "SUBMITTED" ? "Unsubmit" : "Submit to centre"}</button>}
+                  {bank && item.category !== "DONOR_AADHAAR" && <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}>{item.status === "SUBMITTED" ? "Unsubmit" : item.category === "DONOR_DOCUMENT" ? "Submit to hospitals" : "Submit to centre"}</button>}
                   {superAdmin && <button type="button" className="record-action-btn danger" title="Delete this package and all its files" aria-label={`Delete package ${item.label || item.attachmentId}`} onClick={() => removePackage(item)}><Icon name="trash3" /></button>}
                 </div>
               </td>
