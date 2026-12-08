@@ -1155,3 +1155,117 @@ body{background:#f8fafc}
   .app-shell .form-control:focus,.app-shell .form-select:focus{border-color:var(--ui-pink);box-shadow:0 0 0 3px rgba(232,64,122,.14)}
   .app-shell .modal-content{border:0;border-radius:var(--ui-card-radius);overflow:hidden;box-shadow:0 24px 60px rgba(3,24,58,.25)}
 }
+
+/* Documents list: columns sized so sharing status and actions never overlap. */
+@media screen{
+  .app-shell .documents-list-card .table{min-width:1080px;table-layout:fixed}
+  .app-shell .documents-list-card .table th:nth-child(1),.app-shell .documents-list-card .table td:nth-child(1){width:180px}
+  .app-shell .documents-list-card .table th:nth-child(2),.app-shell .documents-list-card .table td:nth-child(2){width:auto}
+  .app-shell .documents-list-card .table th:nth-child(3),.app-shell .documents-list-card .table td:nth-child(3){width:210px}
+  .app-shell .documents-list-card .table th:nth-child(4),.app-shell .documents-list-card .table td:nth-child(4){width:230px}
+  .app-shell .documents-list-card .table th:nth-child(5),.app-shell .documents-list-card .table td:nth-child(5){width:170px;white-space:normal}
+  .app-shell .documents-list-card .table th:nth-child(6),.app-shell .documents-list-card .table td:nth-child(6){width:160px;text-align:right}
+  .app-shell .documents-list-card .table tbody td{padding:14px 16px;font-size:13px;vertical-align:middle}
+  .app-shell .documents-list-card .badge-soft{white-space:normal;line-height:1.3;padding:4px 10px;text-align:left}
+  .app-shell .document-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;white-space:nowrap}
+  .app-shell .document-actions .btn{min-width:0;padding:5px 12px}
+  .app-shell .document-package-id{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+  .app-shell .document-package-id:not(.is-visible){flex-wrap:nowrap}
+  .app-shell .document-package-id .compact-id-preview{max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+  .app-shell .document-label{font-size:13px}
+  .app-shell .document-file-list>span{max-width:100%}
+  .app-shell .document-file-link span{max-width:150px}
+}
+
+/* Site-wide fit check: wide tables fit a 1280px screen, nothing spills out of its cell. */
+@media screen{
+  /* Tables with 9+ columns get tighter cells so they fit the card instead of hiding the last column. */
+  .app-shell .table:has(thead th:nth-child(9)) thead th{padding:13px 10px;font-size:11px;letter-spacing:.04em}
+  .app-shell .table:has(thead th:nth-child(9)) td{padding:13px 10px;font-size:13px}
+  .app-shell .table td{overflow-wrap:break-word}
+  .app-shell .table td .btn{white-space:nowrap}
+  /* Long donor IDs wrap inside their cell instead of pushing the table wider. */
+  .app-shell .table td .nl-donor-id{white-space:normal;overflow-wrap:anywhere;align-items:flex-start;text-align:left}
+  .app-shell .table td .nl-donor-id .bi{margin-top:3px}
+  .app-shell .nl-trace-line{overflow-wrap:anywhere}
+  .app-shell .nl-file-chip{max-width:100%}
+  /* Chips and ID tags shorten with "…" when their column is narrow; the full value is in the tooltip. */
+  .nl-file-chip>span,.nl-id>.nl-id-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nl-file-chip .bi,.nl-id .bi{flex:0 0 auto}
+  /* Column headings wrap onto two lines instead of running into the next heading. */
+  .app-shell .donors-table .table thead th{white-space:normal;line-height:1.35;vertical-align:bottom}
+
+  /* Donor registry: fixed column sizes so every column, including Action, fits the card. */
+  .app-shell .donors-table .table{table-layout:fixed;width:100%;min-width:1100px}
+  .app-shell .donors-table .table td .nl-mono-muted,.app-shell .donors-table .table .nl-trace-line{white-space:normal;overflow-wrap:anywhere}
+  .app-shell .donors-table .table td:last-child .d-flex{flex-wrap:wrap}
+  .donors-table .table th:nth-child(1){width:9%}
+  .donors-table .table th:nth-child(2){width:13%}
+  .donors-table .table th:nth-child(3){width:11%}
+  .donors-table .table th:nth-child(4){width:8%}
+  .donors-table .table th:nth-child(5){width:7%}
+  .donors-table .table th:nth-child(6){width:7%}
+  .donors-table .table th:nth-child(7){width:12%}
+  .donors-table .table th:nth-child(8){width:11%}
+  .donors-table .table th:nth-child(9){width:7%}
+  .donors-table .table th:nth-child(10){width:15%}
+
+  /* Vial inventory: column sizes per view (bank admin / bank staff / hospital / CEO). */
+  .app-shell .inventory-table-wrap .table{width:100%;min-width:1100px;table-layout:fixed}
+  .app-shell .inventory-table-wrap .table th,.app-shell .inventory-table-wrap .table td{width:auto;padding-left:10px;padding-right:10px}
+  .app-shell .inventory-table-wrap .table td{overflow-wrap:break-word}
+  .app-shell .inventory-table-wrap .table th,.app-shell .inventory-table-wrap .table td{text-align:left}
+  .app-shell .inventory-table-wrap .table thead th{white-space:normal;line-height:1.35;vertical-align:bottom}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(1){width:11%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(2){width:5%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(3){width:17%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(4){width:9%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(5){width:7%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(6){width:12%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(7){width:10%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(8){width:14%}
+  .inventory-table-wrap.is-bank-admin .table th:nth-child(9){width:15%}
+  .inventory-table-wrap.is-bank-admin .table td:nth-child(9) .d-flex{flex-wrap:wrap}
+  .inventory-table-wrap.is-bank .table th:nth-child(1){width:13%}
+  .inventory-table-wrap.is-bank .table th:nth-child(2){width:6%}
+  .inventory-table-wrap.is-bank .table th:nth-child(3){width:20%}
+  .inventory-table-wrap.is-bank .table th:nth-child(4){width:10%}
+  .inventory-table-wrap.is-bank .table th:nth-child(5){width:8%}
+  .inventory-table-wrap.is-bank .table th:nth-child(6){width:14%}
+  .inventory-table-wrap.is-bank .table th:nth-child(7){width:13%}
+  .inventory-table-wrap.is-bank .table th:nth-child(8){width:16%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(1){width:19%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(2){width:10%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(3){width:8%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(4){width:8%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(5){width:13%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(6){width:14%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(7){width:15%}
+  .inventory-table-wrap.is-hospital .table th:nth-child(8){width:13%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(1){width:7%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(2){width:20%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(3){width:16%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(4){width:9%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(5){width:14%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(6){width:16%}
+  .inventory-table-wrap.is-ceo .table th:nth-child(7){width:18%}
+
+  /* Dispatch orders: fits the card; the action button keeps room. */
+  .app-shell .dispatch-list-card .table{min-width:1100px}
+  .app-shell .dispatch-list-card .table th:nth-child(1),.app-shell .dispatch-list-card .table td:nth-child(1){width:19%}
+  .app-shell .dispatch-list-card .table th:nth-child(3),.app-shell .dispatch-list-card .table td:nth-child(3){width:12%}
+  .app-shell .dispatch-list-card .table th:nth-child(5),.app-shell .dispatch-list-card .table td:nth-child(5){width:6%}
+  .app-shell .dispatch-list-card .table th:nth-child(8),.app-shell .dispatch-list-card .table td:nth-child(8){width:14%}
+  .app-shell .dispatch-list-card .table td:nth-child(3){overflow-wrap:anywhere}
+
+  /* Documents: each file stays on one line (icon, name, delete) and the name shortens with "…". */
+  .app-shell .document-file-list{width:100%}
+  .app-shell .document-file-row{display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}
+  .app-shell .document-file-row .document-file-link{display:inline-flex;flex:0 1 auto;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+  .app-shell .document-file-row .document-file-link span{flex:1 1 auto;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .app-shell .document-file-row .record-action-btn{flex:0 0 auto}
+
+  /* Account card on Settings: long names and scopes wrap inside the card. */
+  .app-shell .section-card>.card-body.row{margin-left:0;margin-right:0}
+  .app-shell .detail-value{overflow-wrap:anywhere}
+}

@@ -204,10 +204,12 @@ export default function UsersPage() {
                 <Badge status={account.active ? "ACTIVE" : "INACTIVE"} />
                 {account.lockedUntil && new Date(account.lockedUntil) > new Date() && <div className="mt-1"><Badge status="BLOCKED" label={`Locked until ${new Date(account.lockedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`} /></div>}
               </td>
-              <td className="d-flex gap-2">
+              <td>
+                <div className="d-flex flex-wrap gap-2">
                 {account.role === "HOSPITAL_USER" && <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "user", existing: account })}>Edit scope / CEO</button>}
                 {account.lockedUntil && new Date(account.lockedUntil) > new Date() && <button className="btn btn-sm btn-outline-danger" type="button" onClick={() => unlock(account)}>Unlock</button>}
                 <button className="btn btn-sm btn-outline-secondary" type="button" onClick={() => setActive(account, !account.active)}>{account.active ? "Deactivate" : "Activate"}</button>
+                </div>
               </td>
             </tr>
           ))}

@@ -189,7 +189,7 @@ export default function VialsPage() {
               <button className="btn btn-outline-secondary clear-inventory-filters" type="button" onClick={() => setFilters(EMPTY_FILTERS)}><Icon name="arrow-counterclockwise" className="me-1" />Clear</button>
             </div>
           </div>
-          <div className="inventory-table-wrap">
+          <div className={`inventory-table-wrap ${isHospital ? "is-hospital" : ceo ? "is-ceo" : superAdmin ? "is-bank-admin" : "is-bank"}`}>
             <DataTable headers={columns} empty={list.loading ? "Loading vials…" : "No vials match these filters."}>
               {isHospital ? hospitalRows.map(({ key, vial, vials }) => (
                 <tr key={key}>

@@ -275,7 +275,7 @@ export default function DocumentsPage() {
           </label>
           <span className="small text-secondary">{list.pagination ? `${list.pagination.total} package${list.pagination.total === 1 ? "" : "s"}` : ""}</span>
         </div>
-        <DataTable headers={["Package", "Label", "Linked to", "Files", "Visibility", "Action"]} empty={list.loading ? "Loading documents…" : search.trim() ? "No documents match this search" : "No records yet"}>
+        <DataTable headers={["Package", "Label", "Linked to", "Files", "Sharing", ...(bank ? ["Actions"] : [])]} empty={list.loading ? "Loading documents…" : search.trim() ? "No documents match this search" : "No records yet"}>
           {list.records.map(item => (
             <tr key={item.attachmentId}>
               <td><PackageId id={item.attachmentId} /></td>
@@ -284,7 +284,7 @@ export default function DocumentsPage() {
               <td>
                 <div className="document-file-list">
                   {(item.files || []).length ? item.files.map(file => (
-                    <span key={file.fileId} className="d-inline-flex align-items-center gap-1">
+                    <span key={file.fileId} className="document-file-row">
                       <button className="btn btn-sm document-file-link" type="button" title={`Download ${file.originalName}`} onClick={() => downloadAttachment(item.attachmentId, file.fileId, file.originalName).catch(error => setMessage({ type: "danger", text: error.message }))}>
                         <Icon name="download" /><span>{file.label || file.originalName}</span>
                       </button>
@@ -293,13 +293,24 @@ export default function DocumentsPage() {
                   )) : "No files"}
                 </div>
               </td>
-              <td>{item.category === "DONOR_AADHAAR" ? <Badge status="DRAFT" label="ART Bank only" /> : <Badge status={item.status} label={item.status === "SUBMITTED" ? "Submitted (hospital visible)" : item.category === "DONOR_DOCUMENT" || item.status === "UNSUBMITTED" ? "Not submitted (ART Bank only)" : undefined} />}</td>
               <td>
-                <div className="d-flex align-items-center gap-2">
-                  {bank && item.category !== "DONOR_AADHAAR" && <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}>{item.status === "SUBMITTED" ? "Unsubmit" : item.category === "DONOR_DOCUMENT" ? "Submit to hospitals" : "Submit to centre"}</button>}
+                {/* Shared = the hospital can see it; everything else stays with the ART Bank. */}
+                {item.status === "SUBMITTED" && item.category !== "DONOR_AADHAAR"
+                  ? <Badge status="SUBMITTED" label={item.category === "DONOR_DOCUMENT" ? "Visible to hospitals" : "Visible to centre"} />
+                  : <Badge status="DRAFT" label="ART Bank only" />}
+              </td>
+              {bank && <td>
+                <div className="document-actions">
+                  {bank && item.category !== "DONOR_AADHAAR" && (
+                    <button className={`btn btn-sm ${item.status === "SUBMITTED" ? "btn-outline-primary" : "btn-primary"}`} type="button" onClick={() => toggle(item)}
+                      title={item.status === "SUBMITTED" ? "Hide from hospitals again" : item.category === "DONOR_DOCUMENT" ? "Share with hospitals holding this donor's vials" : "Share with the hospital centre"}>
+                      <Icon name={item.status === "SUBMITTED" ? "eye-slash" : "send"} className="me-1" />{item.status === "SUBMITTED" ? "Unsubmit" : "Submit"}
+                    </button>
+                  )}
+                  {bank && item.category === "DONOR_AADHAAR" && <span className="small text-secondary" title="Donor Aadhaar cards from registration are never shared">Not shareable</span>}
                   {superAdmin && <button type="button" className="record-action-btn danger" title="Delete this package and all its files" aria-label={`Delete package ${item.label || item.attachmentId}`} onClick={() => removePackage(item)}><Icon name="trash3" /></button>}
                 </div>
-              </td>
+              </td>}
             </tr>
           ))}
         </DataTable>

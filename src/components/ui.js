@@ -27,7 +27,7 @@ export function Badge({ status, label }) {
 // Monospace ID chip in the Netlify style. Tones: indigo (primary IDs), slate (references), amber (locked/manual IDs).
 export function IdTag({ value, icon, tone = "indigo", title }) {
   if (!value) return <span className="text-secondary">—</span>;
-  return <span className={`nl-id nl-id-${tone}`} title={title || String(value)}>{icon && <Icon name={icon} />}{value}</span>;
+  return <span className={`nl-id nl-id-${tone}`} title={title || String(value)}>{icon && <Icon name={icon} />}<span className="nl-id-text">{value}</span></span>;
 }
 
 export function BloodPill({ value }) {

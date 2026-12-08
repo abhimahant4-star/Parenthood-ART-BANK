@@ -292,7 +292,7 @@ function AadhaarFileChip({ donor, onError }) {
   );
   return (
     <button type="button" className="nl-file-chip" onClick={open} disabled={state === "loading"} title="Download Aadhaar scan">
-      <Icon name="file-earmark-pdf-fill" />{state === "loading" ? "Opening…" : `aadhaar_${(donor.manualDonorId || donor.uhid || "").toLowerCase().replace(/[^a-z0-9]/g, "")}`}
+      <Icon name="file-earmark-pdf-fill" /><span>{state === "loading" ? "Opening…" : `aadhaar_${(donor.manualDonorId || donor.uhid || "").toLowerCase().replace(/[^a-z0-9]/g, "")}`}</span>
     </button>
   );
 }
@@ -398,7 +398,7 @@ export default function DonorsPage() {
           </select>
           <span className="small text-secondary ms-auto">{list.records.length} loaded · {list.pagination?.total ?? list.records.length} matches</span>
         </div>
-        <div className="nl-table">
+        <div className="nl-table donors-table">
           <DataTable headers={["UHID (5-digit)", "Donor ID", "Aadhaar", "Marital status", "Blood group", "Age / DOB", "Aadhaar PDF", "Batches & vials trace", "Status", "Action"]} empty={list.loading ? "Loading donors…" : "No donors found"}>
             {list.records.map(donor => (
               <tr key={donor.donorId}>
