@@ -9,12 +9,12 @@ const { flexibleIdPattern } = require("../utils/flexibleSearch");
 const { deleteBatch, updateBatch } = require("../services/recordAdminService");
 const { withTransaction, RouteError, sendRouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
-const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds } = require("../services/batchRules");
+const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchMonthKey, MAX_BATCH_SEQUENCE } = require("../services/batchRules");
 
-async function nextBatchId(bloodGroup) {
-  // One running counter per blood group: OP101, OP102, ... and separately BN101, BN102, ...
-  // (P = positive, N = negative). Older O+101, BAT- and ARTB- IDs are kept as they are.
-  const name = `batch-${bloodGroup}`;
+async function nextBatchId(bloodGroup, collectionDate) {
+  // One counter per blood group per collection month: J-05-2026-01, J-05-2026-02, ...
+  // Older OP101, O+101, BAT- and ARTB- IDs are kept as they are.
+  const name = `batch-${batchMonthKey(bloodGroup, collectionDate)}`;
   await IdSequence.init();
   let sequence;
   try {
@@ -28,10 +28,10 @@ async function nextBatchId(bloodGroup) {
     sequence = await IdSequence.findOneAndUpdate({ name }, { $inc: { value: 1 } }, { new: true }).lean();
     if (!sequence) throw error;
   }
-  if (sequence.value > 9999899) {
-    throw new RouteError(409, "The batch sequence has reached its limit.", "BATCH_SEQUENCE_EXHAUSTED");
+  if (sequence.value > MAX_BATCH_SEQUENCE) {
+    throw new RouteError(409, `No more than ${MAX_BATCH_SEQUENCE} batches of one blood group can be created for one collection month.`, "BATCH_SEQUENCE_EXHAUSTED");
   }
-  return formatBatchId(bloodGroup, sequence.value);
+  return formatBatchId(bloodGroup, collectionDate, sequence.value);
 }
 
 // =====================================================
@@ -135,14 +135,14 @@ router.post(
       }
       const end = selectedQuarantineEnd;
 
-      // The batch ID starts with the donor's blood group, so read it before reserving the number.
+      // The batch ID starts with the donor's blood-group letter and the collection month, so read them before reserving the number.
       const donorForId = await Donor.findOne({ $or: [{ donorId }, { uhid: String(donorId).toUpperCase() }] }).select("bloodGroup").lean();
       if (!donorForId) return res.status(404).json({ success: false, message: "Donor not found", errorCode: "DONOR_NOT_FOUND" });
       const idBloodGroup = String(donorForId.bloodGroup || "").trim().toUpperCase();
       if (!/^(AB|A|B|O)[+-]$/.test(idBloodGroup)) {
         return res.status(400).json({ success: false, message: "The selected donor does not have a valid blood group on record", errorCode: "DONOR_BLOOD_GROUP_MISSING" });
       }
-      const batchId = await nextBatchId(idBloodGroup);
+      const batchId = await nextBatchId(idBloodGroup, collectionDate);
       const vialCreatedAt = new Date();
       // A back-dated collection whose quarantine has already ended goes straight to stock,
       // so nobody has to release it by hand afterwards.

@@ -440,7 +440,8 @@ test("batch creation commits batch and numbered vial IDs beginning at 3", async 
   assert.equal(response.status, 201);
   assert.equal(response.body.success, true);
   assert.equal(response.body.data.vials.length, 2);
-  assert.match(response.body.data.batch.batchId, /^OP\d{3,7}$/);
+  // O+ is letter J, then the collection month and year, then the batch number in that month.
+  assert.match(response.body.data.batch.batchId, new RegExp(`^J-${collectedAt.slice(5, 7)}-${collectedAt.slice(0, 4)}-\\d{2,3}$`));
   assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
   assert.ok(response.body.data.vials.every(vial => vial.bloodGroup === "O+" && vial.stockClassification === "KARYOTYPE_TESTED"));
   assert.equal(await Vial.countDocuments({ batchId: response.body.data.batch.batchId }), 2);
@@ -459,6 +460,8 @@ test("a back-dated batch whose quarantine has already ended is created as releas
   }
   assert.equal(response.status, 201);
   assert.equal(response.body.data.batch.releaseStatus, "RELEASED");
+  // A back-dated batch is numbered by its collection month, not the month it was entered.
+  assert.ok(response.body.data.batch.batchId.startsWith(`J-${collectedAt.slice(5, 7)}-${collectedAt.slice(0, 4)}-`), response.body.data.batch.batchId);
   const vials = await Vial.find({ batchId: response.body.data.batch.batchId }).lean();
   assert.equal(vials.length, 2);
   assert.ok(vials.every(vial => vial.status === "AVAILABLE_AT_ART_BANK"));
@@ -526,7 +529,7 @@ test("batch collection allows the six-month boundary and persists the donor bloo
   }
   assert.equal(response.status, 201);
   assert.equal(response.body.data.batch.bloodGroup, "O+");
-  assert.match(response.body.data.batch.batchId, /^OP\d{3,7}$/);
+  assert.match(response.body.data.batch.batchId, new RegExp(`^J-${today.toISOString().slice(5, 7)}-${today.toISOString().slice(0, 4)}-\\d{2,3}$`));
   assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
   assert.equal(new Date(response.body.data.batch.quarantineEnd).toISOString().slice(0, 10), addCalendarMonths(today, 6).toISOString().slice(0, 10));
   assert.equal((await Donor.findById(donor._id)).lastCollectionAt.toISOString().slice(0, 10), today.toISOString().slice(0, 10));
