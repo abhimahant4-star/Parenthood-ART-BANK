@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchMonthKey, BLOOD_GROUP_LETTERS } = require("../services/batchRules");
+const { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchDayKey, isDateBatchId, MONTH_LETTERS } = require("../services/batchRules");
 
 test("collection dates accept valid date-only values and reject times or impossible days", () => {
   assert.equal(parseCollectionDate("2026-11-03").toISOString(), "2026-11-03T00:00:00.000Z");
@@ -30,44 +30,42 @@ test("batch quarantine independently ends on its exact six-calendar-month date",
   assert.equal(isQuarantineComplete(quarantineEnd, new Date("2026-11-11T00:00:00.000Z")), true);
 });
 
-test("batch IDs follow <blood-group letter>-<month>-<year>-<number> and link to their vials", () => {
-  const may = new Date("2026-05-15T00:00:00.000Z");
-  const batchId = formatBatchId("O+", may, 1);
-  assert.equal(batchId, "J-05-2026-01");
-  assert.equal(formatBatchId("o+", may, 12), "J-05-2026-12");
-  assert.equal(formatBatchId("A+", may, 1), "C-05-2026-01");
-  assert.equal(formatBatchId("B-", new Date("2025-12-31T00:00:00.000Z"), 3), "F-12-2025-03");
-  assert.equal(formatBatchId("AB+", new Date("2026-01-01T00:00:00.000Z"), 105), "G-01-2026-105");
-  assert.equal(batchMonthKey("AB-", may), "H-05-2026");
-  // Eight letters, one per blood group, and never A, B, O or I.
-  const letters = Object.values(BLOOD_GROUP_LETTERS);
-  assert.deepEqual(Object.keys(BLOOD_GROUP_LETTERS).sort(), ["A+", "A-", "AB+", "AB-", "B+", "B-", "O+", "O-"]);
-  assert.equal(new Set(letters).size, 8);
-  assert.equal(letters.some(letter => ["A", "B", "O", "I"].includes(letter)), false);
-  const one = makeVialIds(batchId, 1, "O+");
-  const two = makeVialIds(batchId, 2, "O+");
-  assert.deepEqual(one, ["J-05-2026-01-1"]);
-  assert.deepEqual(two, ["J-05-2026-01-1", "J-05-2026-01-2"]);
-  assert.deepEqual(makeVialIds("H-11-2026-02", 1, "AB-"), ["H-11-2026-02-1"]);
-  assert.deepEqual(makeVialIds("E-03-2026-10", 2, "b+"), ["E-03-2026-10-1", "E-03-2026-10-2"]);
-  // Batches and vials never collide across blood groups, months or batch numbers.
-  const groups = Object.keys(BLOOD_GROUP_LETTERS);
-  const months = ["2026-01-10", "2026-05-15", "2027-05-15"].map(value => new Date(`${value}T00:00:00.000Z`));
-  const batches = groups.flatMap(group => months.flatMap(month => Array.from({ length: 120 }, (_, index) => [group, formatBatchId(group, month, index + 1)])));
-  assert.equal(new Set(batches.map(([, id]) => id)).size, batches.length);
-  const many = batches.flatMap(([group, id]) => makeVialIds(id, 2, group));
-  assert.equal(new Set(many).size, many.length);
-  assert.throws(() => formatBatchId("O+", may, 0), RangeError);
-  assert.throws(() => formatBatchId("O+", may, 1000), RangeError);
-  assert.throws(() => formatBatchId("X+", may, 1), TypeError);
-  assert.throws(() => formatBatchId("O+", "not a date", 1), TypeError);
-  assert.throws(() => makeVialIds(batchId, 0, "O+"), RangeError);
-  assert.throws(() => makeVialIds(batchId, 3, "O+"), RangeError);
-  assert.throws(() => makeVialIds("BATCH-invalid", 2, "O+"), TypeError);
-  assert.throws(() => makeVialIds("OP101", 1, "O+"), TypeError);
-  assert.throws(() => makeVialIds("J-13-2026-01", 1, "O+"), TypeError);
-  assert.throws(() => makeVialIds("J-05-2026-00", 1, "O+"), TypeError);
-  assert.throws(() => makeVialIds("A-05-2026-01", 1, "A+"), TypeError);
-  assert.throws(() => makeVialIds("C-05-2026-01", 1, "O+"), TypeError);
-  assert.throws(() => makeVialIds(batchId, 1, "invalid"), TypeError);
+test("batch IDs follow <month letter>/<DD>/<YY> from the collection date and link to their vials", () => {
+  const day = value => new Date(`${value}T00:00:00.000Z`);
+  // The examples from the government format.
+  assert.equal(formatBatchId(day("2026-01-01"), 1), "C/01/26");
+  assert.equal(formatBatchId(day("2026-10-15"), 1), "M/15/26");
+  // Later batches on the same day are numbered from 2.
+  assert.equal(formatBatchId(day("2026-10-15"), 2), "M/15/26-2");
+  assert.equal(formatBatchId(day("2026-12-31"), 12), "P/31/26-12");
+  assert.equal(formatBatchId(day("2030-02-09"), 105), "D/09/30-105");
+  assert.equal(batchDayKey(day("2027-07-04")), "J/04/27");
+  // Twelve letters, one per month, and never A, B, O or I.
+  assert.deepEqual([...MONTH_LETTERS], ["C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P"]);
+  assert.equal(MONTH_LETTERS.some(letter => ["A", "B", "O", "I"].includes(letter)), false);
+  assert.equal(isDateBatchId("M/15/26"), true);
+  assert.equal(isDateBatchId("M/15/26-2"), true);
+  assert.equal(isDateBatchId("OP101"), false);
+  assert.equal(isDateBatchId("J-05-2026-01"), false);
+  const batchId = formatBatchId(day("2026-10-15"), 1);
+  assert.deepEqual(makeVialIds(batchId, 1), ["M/15/26-V1"]);
+  assert.deepEqual(makeVialIds(batchId, 2), ["M/15/26-V1", "M/15/26-V2"]);
+  assert.deepEqual(makeVialIds("M/15/26-2", 2), ["M/15/26-2-V1", "M/15/26-2-V2"]);
+  // Batches and vials never collide across days, years or same-day numbers.
+  const days = [];
+  for (let time = Date.UTC(2026, 0, 1); time < Date.UTC(2028, 0, 1); time += 86400000) days.push(new Date(time));
+  const batches = days.flatMap(date => [1, 2, 3].map(number => formatBatchId(date, number)));
+  assert.equal(new Set(batches).size, batches.length);
+  const vials = batches.flatMap(id => makeVialIds(id, 2));
+  assert.equal(new Set(vials).size, vials.length);
+  assert.throws(() => formatBatchId(day("2026-10-15"), 0), RangeError);
+  assert.throws(() => formatBatchId(day("2026-10-15"), 1000), RangeError);
+  assert.throws(() => formatBatchId("not a date", 1), TypeError);
+  assert.throws(() => makeVialIds(batchId, 0), RangeError);
+  assert.throws(() => makeVialIds(batchId, 3), RangeError);
+  assert.throws(() => makeVialIds("BATCH-invalid", 2), TypeError);
+  assert.throws(() => makeVialIds("OP101", 1), TypeError);
+  assert.throws(() => makeVialIds("A/15/26", 1), TypeError);
+  assert.throws(() => makeVialIds("M/32/26", 1), TypeError);
+  assert.throws(() => makeVialIds("M/15/26-1", 1), TypeError);
 });

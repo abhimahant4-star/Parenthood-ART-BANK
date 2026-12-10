@@ -11,7 +11,9 @@ const Couple = require("../models/Couple");
 const Declaration = require("../models/Declaration");
 const AuditLog = require("../models/AuditLog");
 const { RouteError } = require("./transactionService");
-const { addCalendarMonths } = require("./batchRules");
+const Attachment = require("../models/Attachment");
+const { addCalendarMonths, batchDayKey, isDateBatchId } = require("./batchRules");
+const { nextBatchId } = require("./batchIdService");
 
 const STATUSES_THAT_LEFT_THE_BANK = ["DISPATCHED", "UNUSED_AT_HOSPITAL", "RETURNED_BEFORE_MAPPING", "MAPPED_USED"];
 const STOCK_CLASSIFICATIONS = ["KARYOTYPE_TESTED", "NORMAL_STOCK"];
@@ -130,11 +132,32 @@ async function updateBatch(req, batchId, body, session) {
     batch.quarantineEnd = quarantineEnd;
     await Vial.updateMany({ batchId }, { $set: { quarantineEnd } }, { session });
     changes.collectionAt = value;
+    // A date-based batch ID (M/15/26) must keep matching its collection date, so a corrected
+    // date gives the batch and its vials a new ID. This is safe here because the batch is still
+    // in quarantine: none of its vials has been ordered, dispatched or declared yet.
+    if (isDateBatchId(batchId) && batchDayKey(collectionAt) !== batchId.split("-")[0]) {
+      const vials = await Vial.find({ batchId }).session(session);
+      const vialIds = vials.map(vial => vial.vialId);
+      const [ordered, declared] = await Promise.all([
+        Order.countDocuments({ vialIds: { $in: vialIds } }).session(session),
+        Declaration.countDocuments({ vialIds: { $in: vialIds } }).session(session)
+      ]);
+      if (ordered || declared) throw new RouteError(409, "This batch's vials are already on an order or declaration, so its ID cannot change.", "BATCH_IN_USE");
+      const newBatchId = await nextBatchId(collectionAt);
+      for (const vial of vials) {
+        vial.vialId = vial.vialId.startsWith(batchId) ? `${newBatchId}${vial.vialId.slice(batchId.length)}` : vial.vialId;
+        vial.batchId = newBatchId;
+        await vial.save({ session });
+      }
+      await Attachment.updateMany({ category: "BATCH_DOCUMENT", relatedId: batchId }, { $set: { relatedId: newBatchId } }, { session });
+      batch.batchId = newBatchId;
+      changes.previousBatchId = batchId;
+    }
   }
   if (!Object.keys(changes).length) throw new RouteError(400, "Nothing to update", "NOTHING_TO_UPDATE");
   await batch.save({ session });
   if (changes.collectionAt && batch.donor?.donorId) await refreshDonorLastCollection(batch.donor.donorId, session);
-  await audit(req, session, "BATCH_UPDATED", "BATCH", batch.batchId, "Batch updated by Super Admin", changes.stockClassification ? { status: changes.stockClassification } : undefined);
+  await audit(req, session, "BATCH_UPDATED", "BATCH", batch.batchId, changes.previousBatchId ? `Batch updated by Super Admin; collection date corrected, ID changed from ${changes.previousBatchId}` : "Batch updated by Super Admin", changes.stockClassification ? { status: changes.stockClassification } : undefined);
   return batch.toObject();
 }
 

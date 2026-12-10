@@ -20,7 +20,7 @@ const Couple = require("../models/Couple");
 const Patient = require("../models/Patient");
 const Attachment = require("../models/Attachment");
 const AuditLog = require("../models/AuditLog");
-const { addCalendarMonths } = require("../services/batchRules");
+const { addCalendarMonths, batchDayKey } = require("../services/batchRules");
 
 const runId = crypto.randomUUID();
 const tracked = { users: [], donors: [], manualDonorIds: [], batches: [], orders: [], vials: [], couples: [], patients: [], attachments: [], auditIds: [] };
@@ -440,9 +440,9 @@ test("batch creation commits batch and numbered vial IDs beginning at 3", async 
   assert.equal(response.status, 201);
   assert.equal(response.body.success, true);
   assert.equal(response.body.data.vials.length, 2);
-  // O+ is letter J, then the collection month and year, then the batch number in that month.
-  assert.match(response.body.data.batch.batchId, new RegExp(`^J-${collectedAt.slice(5, 7)}-${collectedAt.slice(0, 4)}-\\d{2,3}$`));
-  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
+  // Month letter / day / 2-digit year of the collection date, then -2, -3 for later batches that day.
+  assert.match(response.body.data.batch.batchId, new RegExp(`^${batchDayKey(new Date(`${collectedAt}T00:00:00.000Z`))}(-\\d+)?$`));
+  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-V${number}`));
   assert.ok(response.body.data.vials.every(vial => vial.bloodGroup === "O+" && vial.stockClassification === "KARYOTYPE_TESTED"));
   assert.equal(await Vial.countDocuments({ batchId: response.body.data.batch.batchId }), 2);
 });
@@ -461,11 +461,52 @@ test("a back-dated batch whose quarantine has already ended is created as releas
   assert.equal(response.status, 201);
   assert.equal(response.body.data.batch.releaseStatus, "RELEASED");
   // A back-dated batch is numbered by its collection month, not the month it was entered.
-  assert.ok(response.body.data.batch.batchId.startsWith(`J-${collectedAt.slice(5, 7)}-${collectedAt.slice(0, 4)}-`), response.body.data.batch.batchId);
+  assert.ok(response.body.data.batch.batchId.startsWith(batchDayKey(new Date(`${collectedAt}T00:00:00.000Z`))), response.body.data.batch.batchId);
   const vials = await Vial.find({ batchId: response.body.data.batch.batchId }).lean();
   assert.equal(vials.length, 2);
   assert.ok(vials.every(vial => vial.status === "AVAILABLE_AT_ART_BANK"));
   assert.deepEqual(vials[0].statusHistory.map(event => event.status), ["QUARANTINED", "AVAILABLE_AT_ART_BANK"]);
+});
+
+test("batches on the same day are numbered, work in URLs, and are renamed when the collection date is corrected", async () => {
+  const now = new Date();
+  const isoDay = daysAgo => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo)).toISOString().slice(0, 10);
+  const collectedAt = isoDay(1);
+  const dayKey = batchDayKey(new Date(`${collectedAt}T00:00:00.000Z`));
+  const create = async () => {
+    const donor = await createDonor();
+    const response = await request("/api/batches", bankToken, "POST", { donorId: donor.donorId, collectionAt: collectedAt, vialCount: 2, stockClassification: "NORMAL_STOCK" });
+    if (response.status === 201) {
+      tracked.batches.push(response.body.data.batch.batchId);
+      tracked.vials.push(...response.body.data.vials.map(vial => vial.vialId));
+    }
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    return response.body.data.batch.batchId;
+  };
+  const first = await create();
+  const second = await create();
+  const numberOf = id => (id === dayKey ? 1 : Number(id.slice(dayKey.length + 1)));
+  assert.ok(first === dayKey || first.startsWith(`${dayKey}-`), first);
+  assert.equal(second, `${dayKey}-${numberOf(first) + 1}`);
+
+  // The slashes in the ID survive the URL when encoded.
+  const corrected = isoDay(2);
+  const correctedKey = batchDayKey(new Date(`${corrected}T00:00:00.000Z`));
+  const edit = await request(`/api/batches/${encodeURIComponent(second)}`, superAdminToken, "PUT", { collectionAt: corrected });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const renamed = edit.body.data.batchId;
+  tracked.batches.push(renamed);
+  assert.ok(renamed === correctedKey || renamed.startsWith(`${correctedKey}-`), renamed);
+  assert.match(edit.body.message, /new batch ID/);
+  assert.equal(await Batch.countDocuments({ batchId: second }), 0);
+  assert.equal(await Vial.countDocuments({ batchId: second }), 0);
+  const vials = await Vial.find({ batchId: renamed }).sort({ vialId: 1 }).lean();
+  tracked.vials.push(...vials.map(vial => vial.vialId));
+  assert.deepEqual(vials.map(vial => vial.vialId), [`${renamed}-V1`, `${renamed}-V2`]);
+
+  const removed = await request(`/api/batches/${encodeURIComponent(renamed)}`, superAdminToken, "DELETE");
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.equal(await Batch.countDocuments({ batchId: renamed }), 0);
 });
 
 test("batch collection enforces date-only input and a six-month donor interval", async () => {
@@ -529,8 +570,8 @@ test("batch collection allows the six-month boundary and persists the donor bloo
   }
   assert.equal(response.status, 201);
   assert.equal(response.body.data.batch.bloodGroup, "O+");
-  assert.match(response.body.data.batch.batchId, new RegExp(`^J-${today.toISOString().slice(5, 7)}-${today.toISOString().slice(0, 4)}-\\d{2,3}$`));
-  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-${number}`));
+  assert.match(response.body.data.batch.batchId, new RegExp(`^${batchDayKey(today)}(-\\d+)?$`));
+  assert.deepEqual(response.body.data.vials.map(vial => vial.vialId), [1, 2].map(number => `${response.body.data.batch.batchId}-V${number}`));
   assert.equal(new Date(response.body.data.batch.quarantineEnd).toISOString().slice(0, 10), addCalendarMonths(today, 6).toISOString().slice(0, 10));
   assert.equal((await Donor.findById(donor._id)).lastCollectionAt.toISOString().slice(0, 10), today.toISOString().slice(0, 10));
 });

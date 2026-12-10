@@ -4,35 +4,14 @@ const { requireAuth, allowRoles } = require("../middleware/auth");
 const Batch = require("../models/Batch");
 const Vial = require("../models/Vial");
 const Donor = require("../models/Donor");
-const IdSequence = require("../models/IdSequence");
 const { flexibleIdPattern } = require("../utils/flexibleSearch");
 const { deleteBatch, updateBatch } = require("../services/recordAdminService");
 const { withTransaction, RouteError, sendRouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
-const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchMonthKey, MAX_BATCH_SEQUENCE } = require("../services/batchRules");
-
-async function nextBatchId(bloodGroup, collectionDate) {
-  // One counter per blood group per collection month: J-05-2026-01, J-05-2026-02, ...
-  // Older OP101, O+101, BAT- and ARTB- IDs are kept as they are.
-  const name = `batch-${batchMonthKey(bloodGroup, collectionDate)}`;
-  await IdSequence.init();
-  let sequence;
-  try {
-    sequence = await IdSequence.findOneAndUpdate(
-      { name },
-      { $inc: { value: 1 } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
-    ).lean();
-  } catch (error) {
-    if (error?.code !== 11000) throw error;
-    sequence = await IdSequence.findOneAndUpdate({ name }, { $inc: { value: 1 } }, { new: true }).lean();
-    if (!sequence) throw error;
-  }
-  if (sequence.value > MAX_BATCH_SEQUENCE) {
-    throw new RouteError(409, `No more than ${MAX_BATCH_SEQUENCE} batches of one blood group can be created for one collection month.`, "BATCH_SEQUENCE_EXHAUSTED");
-  }
-  return formatBatchId(bloodGroup, collectionDate, sequence.value);
-}
+const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, makeVialIds } = require("../services/batchRules");
+// New batch IDs come from the collection date (M/15/26, M/15/26-2, ...).
+// Older OP101, J-12-2026-01, O+101, BAT- and ARTB- IDs are kept as they are.
+const { nextBatchId } = require("../services/batchIdService");
 
 // =====================================================
 // GET ALL BATCHES
@@ -135,14 +114,14 @@ router.post(
       }
       const end = selectedQuarantineEnd;
 
-      // The batch ID starts with the donor's blood-group letter and the collection month, so read them before reserving the number.
+      // Every vial carries the donor's blood group, so check it before reserving a batch number.
       const donorForId = await Donor.findOne({ $or: [{ donorId }, { uhid: String(donorId).toUpperCase() }] }).select("bloodGroup").lean();
       if (!donorForId) return res.status(404).json({ success: false, message: "Donor not found", errorCode: "DONOR_NOT_FOUND" });
       const idBloodGroup = String(donorForId.bloodGroup || "").trim().toUpperCase();
       if (!/^(AB|A|B|O)[+-]$/.test(idBloodGroup)) {
         return res.status(400).json({ success: false, message: "The selected donor does not have a valid blood group on record", errorCode: "DONOR_BLOOD_GROUP_MISSING" });
       }
-      const batchId = await nextBatchId(idBloodGroup, collectionDate);
+      const batchId = await nextBatchId(collectionDate);
       const vialCreatedAt = new Date();
       // A back-dated collection whose quarantine has already ended goes straight to stock,
       // so nobody has to release it by hand afterwards.
@@ -169,7 +148,7 @@ router.post(
         const linkedBloodGroup = String(donorRecord.bloodGroup || "").trim().toUpperCase();
         if (!linkedBloodGroup) throw new RouteError(400, "The selected donor does not have a blood group on record", "DONOR_BLOOD_GROUP_MISSING");
         if (linkedBloodGroup !== idBloodGroup) throw new RouteError(409, "The donor's blood group changed while saving. Please try again.", "DONOR_BLOOD_GROUP_CHANGED");
-        const stableVialIds = makeVialIds(batchId, vialCount, linkedBloodGroup);
+        const stableVialIds = makeVialIds(batchId, vialCount);
 
         const [createdBatch] = await Batch.create([{
           batchId,
@@ -322,7 +301,8 @@ router.post(
 router.put("/:batchId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
   try {
     const batch = await withTransaction(session => updateBatch(req, req.params.batchId, req.body || {}, session));
-    return res.json({ success: true, message: "Batch updated", data: batch });
+    const renamed = batch.batchId !== req.params.batchId;
+    return res.json({ success: true, message: renamed ? `Batch updated. The collection date changed, so the new batch ID is ${batch.batchId}.` : "Batch updated", data: batch });
   } catch (error) {
     return sendRouteError(res, error, { message: "Failed to update batch", errorCode: "BATCH_UPDATE_ERROR" });
   }

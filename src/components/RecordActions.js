@@ -108,7 +108,7 @@ export function EditBatchModal({ batch, onClose, onSaved }) {
       <Alert message={error} />
       <form id="editBatchForm" className="row g-3" onSubmit={submit}>
         <Field form={form} setForm={setForm} label="Stock type" name="stockClassification" choices={STOCK_CHOICES} hint="Vials still at the ART Bank are updated too." />
-        <Field form={form} setForm={setForm} label="Collection date" name="collectionAt" type="date" disabled={!quarantined} hint={quarantined ? "Quarantine end moves to six months after this date." : "Locked after release."} />
+        <Field form={form} setForm={setForm} label="Collection date" name="collectionAt" type="date" disabled={!quarantined} hint={quarantined ? `Quarantine end moves to six months after this date.${/^[A-Z]\/\d{2}\/\d{2}/.test(batch.batchId) ? " A new date also gives the batch a new ID." : ""}` : "Locked after release."} />
         <div className="col-12">
           <label className="form-label" htmlFor="batchNotes">Notes</label>
           <textarea id="batchNotes" className="form-control" rows={3} maxLength={1000} value={form.notes} onChange={event => setForm(current => ({ ...current, notes: event.target.value }))} />
