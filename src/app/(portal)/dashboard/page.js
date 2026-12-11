@@ -1,11 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { Inter } from "next/font/google";
 import { useSession } from "@/components/SessionProvider";
 import { DataTable, Icon, LoadErrors, useLoader } from "@/components/ui";
 import { loadAll } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
-import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, displayBatchId, normalizeBloodGroup, vialNumber } from "@/lib/format";
+import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, displayBatchId, normalizeBloodGroup, roleLabel, vialNumber } from "@/lib/format";
+
+// Inter (self-hosted by Next.js at build time) is used only in the dashboard welcome banner.
+const heroFont = Inter({ subsets: ["latin"], display: "swap", variable: "--font-dash-hero" });
 
 function jobsFor(role) {
   if (role === "HOSPITAL_USER") return { vials: "/vials", stock: "/stock", reports: "/reports", orders: "/orders", couples: "/couples", declarations: "/declarations" };
@@ -106,17 +110,36 @@ export default function DashboardPage() {
   const hospitalName = id => hospitals.find(item => item.hospitalId === id)?.hospitalName || id || "—";
   const columns = hospital ? ["Donor ID / vial", "Blood group", "Current status"] : ceo ? ["Vial", "Hospital", "Centre", "Blood group", "Current status"] : ["Batch / vial", "Donor UHID", "Blood group", "Location", "Current status", ...(superAdmin ? ["Action"] : [])];
   const hour = new Date().getHours();
-  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const now = new Date();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const heroIntro = hospital ? "Your centre's stock, couple cases and declarations at a glance."
+    : ceo ? "Stock, orders and dispatch across your linked hospitals."
+      : "Live overview of donors, quarantine, stock and orders across the ART Bank.";
+  const displayName = user.name || user.username || "there";
+  // Long hospital names get a smaller size so they stay on one or two tidy lines.
+  const nameSize = displayName.length > 48 ? "is-xlong" : displayName.length > 28 ? "is-long" : "";
 
   return (
     <>
-      <section className="dashboard-welcome">
-        <div>
-          <div className="dashboard-eyebrow"><span className="live-dot" /> LIVE WORKSPACE <span className="eyebrow-divider">/</span> {user.role.replaceAll("_", " ")}</div>
-          <h1>Good {hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, {user.name || user.username || "there"}</h1>
-          <p>Your operational overview, updated from the current records.</p>
+      <section className={`dash-hero ${heroFont.variable}`}>
+        <svg className="dash-hero-waves" viewBox="0 0 1200 200" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 150 C 260 95, 520 205, 820 140 S 1100 80, 1200 120 L1200 200 L0 200 Z" fill="rgba(255,255,255,.05)" />
+          <path d="M0 165 C 300 115, 560 215, 860 150 S 1120 100, 1200 135" fill="none" stroke="rgba(237,23,99,.75)" strokeWidth="3" />
+          <path d="M0 182 C 320 140, 600 220, 900 168 S 1130 128, 1200 152" fill="none" stroke="rgba(89,190,255,.45)" strokeWidth="2" />
+        </svg>
+        <div className="dash-hero-main">
+          <span className="dash-hero-chip"><span className="dash-hero-pulse" aria-hidden="true" />{roleLabel(user.role)} workspace</span>
+          <p className="dash-hero-greet">{greeting},</p>
+          <h1 className={`dash-hero-name ${nameSize}`} title={displayName}>{displayName}</h1>
+          <p className="dash-hero-intro">{heroIntro}</p>
         </div>
-        <div className="dashboard-date"><Icon name="calendar3" /><span>{today}</span></div>
+        <div className="dash-hero-date" aria-label={now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}>
+          <span className="dash-hero-day" aria-hidden="true">{String(now.getDate()).padStart(2, "0")}</span>
+          <span className="dash-hero-month" aria-hidden="true">
+            <strong>{now.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</strong>
+            <small>{now.toLocaleDateString("en-IN", { weekday: "long" })}</small>
+          </span>
+        </div>
       </section>
       <LoadErrors errors={data?.errors} />
       {ceo && data && !hospitals.length && (

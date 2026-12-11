@@ -67,7 +67,7 @@ export function PortalShell({ children }) {
               <span className="brand-copy"><strong>Parenthood</strong><small>ART BANK</small></span>
             </Link>
             <div className="workspace-account">
-              <div className="account-copy"><strong>{user.name}</strong><span>{roleLabel(user.role)}</span></div>
+              <div className="account-copy" title={user.name}><strong>{user.name}</strong><span>{roleLabel(user.role)}</span></div>
               <button className="btn btn-sm btn-outline-light" type="button" onClick={() => setChangingPassword(true)} title="Change password" aria-label="Change password">
                 <Icon name="key" className="me-sm-1" /><span className="logout-label">Password</span>
               </button>
