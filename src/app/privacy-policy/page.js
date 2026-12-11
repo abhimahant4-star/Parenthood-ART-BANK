@@ -108,8 +108,8 @@ export default function PrivacyPolicyPage() {
             <li>To answer lawful requests from the National Registry, the National and State ART and Surrogacy Boards, and other authorities.</li>
           </ul>
           <p>
-            We process this data to comply with the law and, for donors, on the basis of the consent recorded when they
-            register. We do not use it for advertising or marketing, we do not sell it, and we make no automated decisions about people.
+            We process this data to comply with the law and, for donors, on the basis of the written consent each donor
+            gives before donating. We do not use it for advertising or marketing, we do not sell it, and we make no automated decisions about people.
           </p>
         </section>
 
@@ -120,7 +120,7 @@ export default function PrivacyPolicyPage() {
             <li><b>Hospitals and ART clinics:</b> only the stock, orders and vials supplied to them, and the couples and declarations they enter themselves. As the law requires, donor identity is kept confidential from recipient couples.</li>
             <li><b>Clinic-chain heads (CEOs):</b> the stock, orders and dispatch status of hospitals linked to them. They cannot see patient, couple or declaration details.</li>
             <li><b>Authorities:</b> when the law requires it or on a lawful order.</li>
-            <li><b>Service providers:</b> our server host and email provider store or carry data only to run the portal, under our instructions.</li>
+            <li><b>Service providers:</b> our server host (Hostinger), which stores the portal&apos;s data, and Google (Gmail), which delivers password-reset emails. They handle data only to run the portal, under our instructions.</li>
           </ul>
         </section>
 
@@ -181,7 +181,7 @@ export default function PrivacyPolicyPage() {
           <dl className="legal-contact">
             <dt>Grievance Officer</dt><dd><Info value={info.grievanceOfficer} /></dd>
             <dt>Email</dt><dd><Mail value={info.grievanceEmail} /></dd>
-            <dt>Phone</dt><dd><Info value={info.grievancePhone} /></dd>
+            <dt>Phone</dt><dd>{isBlank(info.grievancePhone) ? <Info value={info.grievancePhone} /> : <a href={`tel:${info.grievancePhone.replace(/\s+/g, "")}`}>{info.grievancePhone}</a>}</dd>
             <dt>Address</dt><dd><Info value={info.address} /></dd>
             <dt>General contact</dt><dd><Mail value={info.contactEmail} /></dd>
           </dl>
