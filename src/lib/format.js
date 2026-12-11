@@ -111,6 +111,10 @@ export const VIAL_STATUS_TONES = {
   RECALLED: "red", DISCARDED: "red", EXPIRED: "red"
 };
 
+// Batch IDs in the date format (M/15/26) are shown without their hidden same-day ending:
+// M/15/26-2 is shown as M/15/26, like every other batch collected that day. Older IDs are unchanged.
+export const displayBatchId = batchId => (/^[CDEFGHJKLMNP]\/\d{2}\/\d{2}-\d+$/.test(String(batchId || "")) ? String(batchId).replace(/-\d+$/, "") : batchId);
+
 // Vial IDs are internal only and never shown. A vial is shown by its donor / batch and its
 // number inside the batch (1 or 2), read from the end of the internal ID: ABP103-2 -> 2, ...-V01 -> 1.
 export const vialNumber = vial => {
@@ -119,7 +123,7 @@ export const vialNumber = vial => {
 };
 export const vialLabel = vial => {
   const number = vialNumber(vial);
-  const owner = vial?.donorManualId || vial?.donorUhid || vial?.batchId || "";
+  const owner = vial?.donorManualId || vial?.donorUhid || displayBatchId(vial?.batchId) || "";
   return [owner, number ? `Vial ${number}` : "Vial"].filter(Boolean).join(" · ");
 };
 export const vialCount = ids => {

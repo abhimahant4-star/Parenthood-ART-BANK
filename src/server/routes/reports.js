@@ -1,4 +1,5 @@
 const router = require("../http/router").Router();
+const { displayBatchId } = require("../services/batchRules");
 const { requireAuth, allowRoles } = require("../middleware/auth");
 
 const Donor = require("../models/Donor");
@@ -926,7 +927,7 @@ registerExport("/donors.csv", "DONOR_REGISTRY_REPORT", "DONOR_EXPORT_ERROR", asy
       "Date of birth": dateOnly(donor.dob), "Age": age, "Marital status": donor.maritalStatus, "Blood group": donor.bloodGroup,
       "Status": donor.status || "Active", "Aadhaar (masked)": donor.aadhaarMasked,
       "Height": donor.height, "Complexion": donor.complexion, "Eye colour": donor.eyeColour, "Hair colour": donor.hairColour, "Build": donor.build,
-      "Batches": donor.trace.batchIds.join(" "), "Vials available": donor.trace.vialAvailable, "Vials total": donor.trace.vialTotal,
+      "Batches": donor.trace.batchIds.map(displayBatchId).join(" "), "Vials available": donor.trace.vialAvailable, "Vials total": donor.trace.vialTotal,
       "HIV 1 & 2": resultLabel(screening.hiv), "HBsAg": resultLabel(screening.hbsag), "HCV": resultLabel(screening.hcv),
       "VDRL": resultLabel(screening.vdrl), "Thalassemia": resultLabel(screening.thalassemia), "Karyotype": resultLabel(screening.karyotype),
       "Screening date": dateOnly(screening.testedOn), "Registered": dateOnly(donor.createdAt)
@@ -944,7 +945,7 @@ registerExport("/quarantine.csv", "QUARANTINE_LEDGER_REPORT", "QUARANTINE_EXPORT
     const donor = donors.get(batch.donor?.donorId) || {};
     const end = batch.quarantineEnd ? new Date(batch.quarantineEnd).getTime() : null;
     return {
-      "Batch ID": batch.batchId, "UHID": donor.uhid || batch.donor?.donorId, "Donor ID": donor.manualDonorId,
+      "Batch ID": displayBatchId(batch.batchId), "UHID": donor.uhid || batch.donor?.donorId, "Donor ID": donor.manualDonorId,
       "Blood group": batch.bloodGroup, "Stock type": stockLabel(batch.stockClassification), "Vials": batch.vialCount,
       "Collection date": dateOnly(batch.collectionAt), "Quarantine start": dateOnly(batch.quarantineStart), "Quarantine end": dateOnly(batch.quarantineEnd),
       "Days remaining": end === null ? "" : Math.max(0, Math.ceil((end - now) / 86400000)), "Release status": batch.releaseStatus, "Approved by": batch.approvedBy
@@ -961,7 +962,7 @@ registerExport("/utilization.csv", "UTILIZATION_REPORT", "UTILIZATION_EXPORT_ERR
     const donor = donors.get(vial.donorId) || {};
     const mapped = [...(vial.statusHistory || [])].reverse().find(entry => entry?.status === "MAPPED_USED") || {};
     return {
-      "Batch ID": vial.batchId, "Vial": String(vial.vialId || "").match(/(\d+)$/) ? String(Number(String(vial.vialId).match(/(\d+)$/)[1])) : "", "UHID": donor.uhid || vial.donorId, "Donor ID": donor.manualDonorId,
+      "Batch ID": displayBatchId(vial.batchId), "Vial": String(vial.vialId || "").match(/(\d+)$/) ? String(Number(String(vial.vialId).match(/(\d+)$/)[1])) : "", "UHID": donor.uhid || vial.donorId, "Donor ID": donor.manualDonorId,
       "Blood group": vial.bloodGroup, "Stock type": stockLabel(vial.stockClassification), "Hospital": vial.hospitalId, "Centre": vial.centreId,
       "Couple case": mapped.coupleId, "Mapped on": dateOnly(mapped.at), "Mapped by": mapped.by
     };

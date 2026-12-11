@@ -35,8 +35,9 @@ function isQuarantineComplete(quarantineEnd, currentTime = new Date()) {
 //    and I is skipped (it reads like 1): Jan C, Feb D, Mar E, Apr F, May G, Jun H, Jul J,
 //    Aug K, Sep L, Oct M, Nov N, Dec P;
 //  - DD is the day of the month and YY the last two digits of the year.
-// e.g. a collection on 15-10-2026 is M/15/26. A second batch collected the same day is
-// M/15/26-2, a third M/15/26-3, and so on. Vials add V1 / V2: M/15/26-V1, M/15/26-2-V1.
+// e.g. a collection on 15-10-2026 is M/15/26. Every batch of that day is SHOWN as M/15/26; inside
+// the database later ones are stored as M/15/26-2, M/15/26-3 so records stay apart (see displayBatchId).
+// Vials add V1 / V2: M/15/26-V1, M/15/26-2-V1 (vial IDs are never shown).
 // Batches made before this format keep their old IDs (OP101, J-12-2026-01, BAT-...).
 const MONTH_LETTERS = Object.freeze(["C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P"]);
 const MAX_BATCH_SEQUENCE = 999;
@@ -69,6 +70,11 @@ function formatBatchId(collectionDate, sequence) {
 // True for IDs in the date format (M/15/26 or M/15/26-2), false for older IDs such as OP101.
 const isDateBatchId = batchId => typeof batchId === "string" && BATCH_ID_PATTERN.test(batchId);
 
+// What people see: every batch collected on one day shows the same ID (M/15/26), as the
+// government format requires. The hidden -2, -3 ending only keeps the records apart internally.
+// Older IDs (OP101, J-05-2026-01, ...) are shown unchanged.
+const displayBatchId = batchId => (isDateBatchId(batchId) ? batchId.replace(/-\d+$/, "") : batchId);
+
 function makeVialIds(batchId, count) {
   if (!Number.isInteger(Number(count)) || Number(count) < 1 || Number(count) > MAX_VIALS_PER_BATCH) {
     throw new RangeError(`Vial count must be from 1 to ${MAX_VIALS_PER_BATCH}.`);
@@ -77,4 +83,4 @@ function makeVialIds(batchId, count) {
   return Array.from({ length: Number(count) }, (_, index) => `${batchId}-V${index + 1}`);
 }
 
-module.exports = { MAX_VIALS_PER_BATCH, MONTH_LETTERS, MAX_BATCH_SEQUENCE, batchDayKey, isDateBatchId, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds };
+module.exports = { MAX_VIALS_PER_BATCH, MONTH_LETTERS, MAX_BATCH_SEQUENCE, batchDayKey, isDateBatchId, displayBatchId, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds };

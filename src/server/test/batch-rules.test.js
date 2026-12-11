@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchDayKey, isDateBatchId, MONTH_LETTERS } = require("../services/batchRules");
+const { parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, formatBatchId, makeVialIds, batchDayKey, isDateBatchId, displayBatchId, MONTH_LETTERS } = require("../services/batchRules");
 
 test("collection dates accept valid date-only values and reject times or impossible days", () => {
   assert.equal(parseCollectionDate("2026-11-03").toISOString(), "2026-11-03T00:00:00.000Z");
@@ -68,4 +68,13 @@ test("batch IDs follow <month letter>/<DD>/<YY> from the collection date and lin
   assert.throws(() => makeVialIds("A/15/26", 1), TypeError);
   assert.throws(() => makeVialIds("M/32/26", 1), TypeError);
   assert.throws(() => makeVialIds("M/15/26-1", 1), TypeError);
+});
+
+test("every batch collected on one day is shown with the same ID; older IDs are shown unchanged", () => {
+  const day = new Date("2026-10-15T00:00:00.000Z");
+  const sameDay = [1, 2, 3, 12, 105].map(number => formatBatchId(day, number));
+  assert.equal(new Set(sameDay).size, sameDay.length);
+  assert.deepEqual([...new Set(sameDay.map(displayBatchId))], ["M/15/26"]);
+  for (const old of ["OP101", "ABN152", "J-05-2026-01", "G-12-2026-105", "O+101", "BAT-101", "TEST-BATCH-1-2"]) assert.equal(displayBatchId(old), old);
+  assert.equal(displayBatchId(undefined), undefined);
 });

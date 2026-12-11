@@ -6,7 +6,7 @@ import { RecordActions, useIsSuperAdmin, useRecordModals } from "@/components/Re
 import { BulkDonorImportModal } from "@/components/BulkDonorImport";
 import { Alert, Badge, BloodPill, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, selectChoices, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment, downloadFile } from "@/lib/api";
-import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, displayDob, localDate, normalizeBloodGroup, validUploadFile, vialNumber } from "@/lib/format";
+import { BLOOD_GROUPS, DONOR_TRAIT_OPTIONS, HEIGHT_QUICK_PICKS, ageFromDob, displayBatchId, displayDob, localDate, normalizeBloodGroup, validUploadFile, vialNumber } from "@/lib/format";
 
 const DONOR_STATUSES = ["Active", "Inactive", "Retired"];
 const MARITAL_LABELS = { MARRIED: "Married", UNMARRIED: "Unmarried" };
@@ -215,7 +215,7 @@ function DonorDetailModal({ donor: initialDonor, onClose, onChanged, onEdit, onD
         <h6><Icon name="collection" />Collection batches</h6>
         <Alert message={batches.error} />
         <DataTable headers={["Batch ID", "Collection", "Vials", "Status"]} empty={batches.loading ? "Loading records…" : "No collection batches found"}>
-          {batches.records.map(batch => <tr key={batch.batchId}><td><IdTag value={batch.batchId} icon="layers" /></td><td>{localDate(batch.collectionAt)}</td><td>{batch.vialCount ?? "—"}</td><td><Badge status={batch.releaseStatus} /></td></tr>)}
+          {batches.records.map(batch => <tr key={batch.batchId}><td><IdTag value={displayBatchId(batch.batchId)} icon="layers" /></td><td>{localDate(batch.collectionAt)}</td><td>{batch.vialCount ?? "—"}</td><td><Badge status={batch.releaseStatus} /></td></tr>)}
         </DataTable>
         <LoadMore list={batches} />
       </section>
@@ -223,7 +223,7 @@ function DonorDetailModal({ donor: initialDonor, onClose, onChanged, onEdit, onD
         <h6><Icon name="droplet-half" />Vial traceability</h6>
         <Alert message={vials.error} />
         <DataTable headers={["Batch", "Vial", "Blood group", "Location", "Status"]} empty={vials.loading ? "Loading records…" : "No vial records found"}>
-          {vials.records.map(vial => <tr key={vial.vialId}><td><IdTag value={vial.batchId} tone="slate" /></td><td><span className="vial-number">{vialNumber(vial) || "—"}</span></td><td><BloodPill value={normalizeBloodGroup(vial.bloodGroup)} /></td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>)}
+          {vials.records.map(vial => <tr key={vial.vialId}><td><IdTag value={displayBatchId(vial.batchId)} tone="slate" /></td><td><span className="vial-number">{vialNumber(vial) || "—"}</span></td><td><BloodPill value={normalizeBloodGroup(vial.bloodGroup)} /></td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>)}
         </DataTable>
         <LoadMore list={vials} />
       </section>
@@ -413,7 +413,7 @@ export default function DonorsPage() {
                 <td><div className="fw-semibold">{ageFromDob(donor.dob) ? `${ageFromDob(donor.dob)} Yrs` : "—"}</div><div className="nl-mono-muted">{displayDob(donor.dob)}</div></td>
                 <td><AadhaarFileChip donor={donor} onError={setExportError} /></td>
                 <td>
-                  <div className="nl-trace-line"><Icon name="layers" /><span className="text-secondary">Batches:</span> <span className="nl-mono">{donor.trace?.batchIds?.length ? donor.trace.batchIds.join(", ") : "None"}</span></div>
+                  <div className="nl-trace-line"><Icon name="layers" /><span className="text-secondary">Batches:</span> <span className="nl-mono">{donor.trace?.batchIds?.length ? donor.trace.batchIds.map(displayBatchId).join(", ") : "None"}</span></div>
                   <div className="nl-mono-muted">Vials: {donor.trace?.vialTotal ?? 0} total (<span className="nl-available">{donor.trace?.vialAvailable ?? 0} available</span>)</div>
                 </td>
                 <td><Badge status={donor.status || "Active"} /></td>

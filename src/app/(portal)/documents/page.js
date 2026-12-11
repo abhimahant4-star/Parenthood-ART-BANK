@@ -6,7 +6,7 @@ import { HospitalDonorFinder } from "@/components/HospitalDonorProfile";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest, downloadAttachment } from "@/lib/api";
-import { canOperateBank, validUploadFile } from "@/lib/format";
+import { canOperateBank, displayBatchId, validUploadFile } from "@/lib/format";
 
 const DEFAULT_DOCUMENT_TYPES = ["Aadhar Card", "Blood Reports", "Declaration & Affidavits"];
 
@@ -192,7 +192,7 @@ function LinkedTo({ item }) {
     <div className="document-linked">
       <span className="document-linked-kind">{item.category === "BATCH_DOCUMENT" ? "Batch" : "Hospital / centre"}</span>
       <div className="d-flex flex-wrap align-items-center gap-1">
-        {item.category === "BATCH_DOCUMENT" && item.relatedId ? <IdTag value={item.relatedId} icon="layers" tone="slate" /> : <IdTag value={`${item.hospitalId} / ${item.centreId}`} icon="hospital" tone="slate" />}
+        {item.category === "BATCH_DOCUMENT" && item.relatedId ? <IdTag value={displayBatchId(item.relatedId)} icon="layers" tone="slate" /> : <IdTag value={`${item.hospitalId} / ${item.centreId}`} icon="hospital" tone="slate" />}
       </div>
     </div>
   );

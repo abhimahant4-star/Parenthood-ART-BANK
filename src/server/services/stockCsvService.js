@@ -1,4 +1,5 @@
 const { csvCell } = require("./csvService");
+const { displayBatchId } = require("./batchRules");
 
 // Vial IDs are internal and never exported; a vial is its batch plus its number (1 or 2).
 const vialNumber = vialId => { const match = String(vialId || "").match(/(\d+)$/); return match ? String(Number(match[1])) : ""; };
@@ -17,7 +18,7 @@ async function* stockCsvStream(vials, hospitalUser) {
     const common = [vial.bloodGroup, stockType(vial.stockClassification), usedText(vial.status), statusText(vial.status)];
     const row = hospitalUser
       ? [vialNumber(vial.vialId), ...common, vial.currentLocation]
-      : [vial.batchId, vialNumber(vial.vialId), ...common, vial.hospitalId || "", vial.centreId || "", vial.currentLocation];
+      : [displayBatchId(vial.batchId), vialNumber(vial.vialId), ...common, vial.hospitalId || "", vial.centreId || "", vial.currentLocation];
     yield `${row.map(csvCell).join(",")}\r\n`;
   }
 }

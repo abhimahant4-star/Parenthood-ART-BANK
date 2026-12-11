@@ -5,7 +5,7 @@ import { useSession } from "@/components/SessionProvider";
 import { DataTable, Icon, LoadErrors, useLoader } from "@/components/ui";
 import { loadAll } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
-import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, normalizeBloodGroup, vialNumber } from "@/lib/format";
+import { VIAL_STATUS_LABELS, VIAL_STATUS_TONES, canOperateBank, displayBatchId, normalizeBloodGroup, vialNumber } from "@/lib/format";
 
 function jobsFor(role) {
   if (role === "HOSPITAL_USER") return { vials: "/vials", stock: "/stock", reports: "/reports", orders: "/orders", couples: "/couples", declarations: "/declarations" };
@@ -149,14 +149,14 @@ export default function DashboardPage() {
                     <><td><VialRef vial={vial} /></td><td>{hospitalName(vial.hospitalId)}</td><td>{vial.centreId || "—"}</td><td><BloodGroup value={vial.bloodGroup} /></td></>
                   ) : (
                     <>
-                      <td><VialRef vial={vial} owner={vial.batchId} />{vial.donorManualId && <span className="activity-meta">Donor ID {vial.donorManualId}</span>}</td>
+                      <td><VialRef vial={vial} owner={displayBatchId(vial.batchId)} />{vial.donorManualId && <span className="activity-meta">Donor ID {vial.donorManualId}</span>}</td>
                       <td><span className="donor-uhid">{vial.donorUhid || vial.donorId || "—"}</span></td>
                       <td><BloodGroup value={vial.bloodGroup} /></td>
                       <td>{vial.currentLocation || "—"}</td>
                     </>
                   )}
                   <td><VialStatus status={vial.status} /></td>
-                  {superAdmin && !hospital && !ceo && <td className="text-end"><RecordActions label={`vial ${vialNumber(vial)} of batch ${vial.batchId}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} /></td>}
+                  {superAdmin && !hospital && !ceo && <td className="text-end"><RecordActions label={`vial ${vialNumber(vial)} of batch ${displayBatchId(vial.batchId)}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} /></td>}
                 </tr>
               ))}
             </DataTable>

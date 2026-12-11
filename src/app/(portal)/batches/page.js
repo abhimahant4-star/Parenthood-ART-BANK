@@ -5,7 +5,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, BloodPill, DataTable, Field, Icon, IdTag, LoadMore, Modal, PageTitle, StockPill, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest } from "@/lib/api";
 import { RecordActions, useRecordModals } from "@/components/RecordActions";
-import { canOperateBank, canReleaseBatch, localDate, subtractSixMonthsFromDate, todayIso } from "@/lib/format";
+import { canOperateBank, canReleaseBatch, localDate, displayBatchId, subtractSixMonthsFromDate, todayIso } from "@/lib/format";
 
 function nextAllowedCollection(lastCollection) {
   const next = new Date(Date.UTC(lastCollection.getUTCFullYear(), lastCollection.getUTCMonth(), lastCollection.getUTCDate()));
@@ -217,7 +217,7 @@ export default function BatchesPage() {
             const daysLeft = batch.quarantineEnd ? Math.ceil((new Date(batch.quarantineEnd) - Date.now()) / 86400000) : null;
             return (
               <tr key={batch.batchId}>
-                <td>{String(batch.batchId).length > 22 ? <BatchId id={batch.batchId} /> : <IdTag value={batch.batchId} icon="layers" />}</td>
+                <td>{String(displayBatchId(batch.batchId)).length > 22 ? <BatchId id={displayBatchId(batch.batchId)} /> : <IdTag value={displayBatchId(batch.batchId)} icon="layers" />}</td>
                 <td><IdTag value={donor?.uhid || donorId} icon="fingerprint" tone="slate" /></td>
                 <td>{donor?.manualDonorId ? <span className="nl-donor-id"><Icon name="lock-fill" />{donor.manualDonorId}</span> : "—"}</td>
                 <td><BloodPill value={batch.bloodGroup || donor?.bloodGroup} /></td>
@@ -229,7 +229,7 @@ export default function BatchesPage() {
                 <td>
                   <div className="d-flex align-items-center gap-2">
                     {canReleaseBatch(user) && !released && <button className={`btn btn-sm ${eligible ? "btn-primary" : "btn-outline-primary"}`} type="button" title={eligible ? "Release batch" : "Click to see why release is unavailable"} onClick={() => release(batch)}>Release</button>}
-                    {superAdmin && <RecordActions label={`batch ${batch.batchId}`} onEdit={() => records.open("editBatch", batch)} onDelete={() => records.open("deleteBatch", batch)} />}
+                    {superAdmin && <RecordActions label={`batch ${displayBatchId(batch.batchId)}`} onEdit={() => records.open("editBatch", batch)} onDelete={() => records.open("deleteBatch", batch)} />}
                   </div>
                 </td>
               </tr>

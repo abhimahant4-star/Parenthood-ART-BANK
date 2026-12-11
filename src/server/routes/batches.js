@@ -8,7 +8,7 @@ const { flexibleIdPattern } = require("../utils/flexibleSearch");
 const { deleteBatch, updateBatch } = require("../services/recordAdminService");
 const { withTransaction, RouteError, sendRouteError } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
-const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, makeVialIds } = require("../services/batchRules");
+const { MAX_VIALS_PER_BATCH, parseCollectionDate, addCalendarMonths, nextCollectionDate, isAtOrAfterDate, isQuarantineComplete, makeVialIds, displayBatchId } = require("../services/batchRules");
 // New batch IDs come from the collection date (M/15/26, M/15/26-2, ...).
 // Older OP101, J-12-2026-01, O+101, BAT- and ARTB- IDs are kept as they are.
 const { nextBatchId } = require("../services/batchIdService");
@@ -264,7 +264,7 @@ router.post("/release-ready", requireAuth, allowRoles("SUPER_ADMIN", "ART_BANK_A
     const released = results.filter(item => item.ok).length;
     const failed = results.length - released;
     const message = !results.length ? "No quarantined batches are ready to release."
-      : `${released} batch${released === 1 ? "" : "es"} released${failed ? `; ${failed} could not be released (${results.filter(item => !item.ok).map(item => `${item.batchId}: ${item.message}`).join("; ")})` : ""}.`;
+      : `${released} batch${released === 1 ? "" : "es"} released${failed ? `; ${failed} could not be released (${results.filter(item => !item.ok).map(item => `${displayBatchId(item.batchId)}: ${item.message}`).join("; ")})` : ""}.`;
     return res.json({ success: true, message, data: { released, failed, results } });
   } catch (error) {
     return sendRouteError(res, error, { message: "Failed to release ready batches", errorCode: "BATCH_RELEASE_ERROR" });
@@ -302,7 +302,7 @@ router.put("/:batchId", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res)
   try {
     const batch = await withTransaction(session => updateBatch(req, req.params.batchId, req.body || {}, session));
     const renamed = batch.batchId !== req.params.batchId;
-    return res.json({ success: true, message: renamed ? `Batch updated. The collection date changed, so the new batch ID is ${batch.batchId}.` : "Batch updated", data: batch });
+    return res.json({ success: true, message: renamed ? `Batch updated. The collection date changed, so the new batch ID is ${displayBatchId(batch.batchId)}.` : "Batch updated", data: batch });
   } catch (error) {
     return sendRouteError(res, error, { message: "Failed to update batch", errorCode: "BATCH_UPDATE_ERROR" });
   }

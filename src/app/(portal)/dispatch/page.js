@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Badge, DataTable, Field, Icon, LoadMore, Modal, PageTitle, selectChoices, useLoader, usePagedList } from "@/components/ui";
 import { apiRequest } from "@/lib/api";
-import { BLOOD_GROUPS, canOperateBank, localDate, normalizeBloodGroup } from "@/lib/format";
+import { BLOOD_GROUPS, canOperateBank, displayBatchId, localDate, normalizeBloodGroup } from "@/lib/format";
 
 const compactDispatchId = value => {
   const id = String(value || "");
@@ -205,12 +205,12 @@ function CandidateGroup({ group, donorId, selected, onToggle, onCandidates }) {
           const number = String(vial.vialId).match(/-(\d+)$/)?.[1] || String(vial.vialId).match(/V(\d+)$/)?.[1];
           return (
             <label className={`dispatch-vial-option ${checked ? "is-selected" : ""}`} key={vial.vialId}>
-              <input className="form-check-input dispatch-vial" type="checkbox" aria-label={`Select vial ${number || ""} of batch ${vial.batchId || ""}`} checked={checked} disabled={!checked && count >= group.quantity} onChange={() => onToggle(vial.vialId)} />
+              <input className="form-check-input dispatch-vial" type="checkbox" aria-label={`Select vial ${number || ""} of batch ${displayBatchId(vial.batchId) || ""}`} checked={checked} disabled={!checked && count >= group.quantity} onChange={() => onToggle(vial.vialId)} />
               <span className="dispatch-vial-details">
                 <span className="dispatch-vial-topline"><strong>{number ? `Vial ${number}` : "Vial"}</strong>{vial.donorManualId && <code>{vial.donorManualId}</code>}</span>
                 <span className="dispatch-vial-meta">
                   <span><Icon name="person-badge" /><b>Donor UHID</b> {vial.donorUhid || vial.donorId || "—"}</span>
-                  <span><Icon name="collection" /><b>Batch</b> <code title={vial.batchId || ""}>{compactDispatchId(vial.batchId) || "—"}</code></span>
+                  <span><Icon name="collection" /><b>Batch</b> <code title={displayBatchId(vial.batchId) || ""}>{compactDispatchId(displayBatchId(vial.batchId)) || "—"}</code></span>
                 </span>
               </span>
               <span className="dispatch-vial-check" aria-hidden="true"><Icon name="check2" /></span>

@@ -8,7 +8,7 @@ import { RecordActions, useRecordModals } from "@/components/RecordActions";
 import { MapStockVialModal } from "@/components/MapStockVialModal";
 import { HospitalDonorProfileModal } from "@/components/HospitalDonorProfile";
 import { CoupleCasesPanel } from "@/components/CoupleCases";
-import { BLOOD_GROUPS, formatDate, formatDateTime, normalizeBloodGroup, vialNumber } from "@/lib/format";
+import { BLOOD_GROUPS, formatDate, displayBatchId, formatDateTime, normalizeBloodGroup, vialNumber } from "@/lib/format";
 
 const ALL_STATUSES = ["CREATED", "QUARANTINED", "RELEASED", "AVAILABLE_AT_ART_BANK", "DISPATCHED", "UNUSED_AT_HOSPITAL", "RETURNED_BEFORE_MAPPING", "MAPPED_USED", "BLOCKED", "RECALLED", "DISCARDED", "EXPIRED"];
 const EMPTY_FILTERS = { q: "", status: "", bloodGroup: "", stockClassification: "", location: "" };
@@ -37,10 +37,10 @@ const calendarDate = value => {
 
 // Movement history: Super Admin only (the server sends it to no other role).
 function VialHistoryModal({ vial, onClose }) {
-  const details = [["Batch ID", vial.batchId], ["Vial", vialNumber(vial) || "—"], ["Donor ID", vial.donorManualId], ["UHID", vial.donorUhid || vial.donorId], ["Current location", vial.currentLocation], ["Status", statusLabel(vial.status)]];
+  const details = [["Batch ID", displayBatchId(vial.batchId)], ["Vial", vialNumber(vial) || "—"], ["Donor ID", vial.donorManualId], ["UHID", vial.donorUhid || vial.donorId], ["Current location", vial.currentLocation], ["Status", statusLabel(vial.status)]];
   const history = vial.statusHistory || [];
   return (
-    <Modal title={`Vial ${vialNumber(vial) || ""} of batch ${vial.batchId} · history`} onClose={onClose}>
+    <Modal title={`Vial ${vialNumber(vial) || ""} of batch ${displayBatchId(vial.batchId)} · history`} onClose={onClose}>
       <section className="vial-history-summary row g-3 mb-4" aria-label="Vial details">
         {details.map(([label, value]) => <div className="col-sm-6" key={label}><div className="vial-history-field"><div className="detail-label">{label}</div><div className="detail-value">{value || "—"}</div></div></div>)}
       </section>
@@ -206,7 +206,7 @@ export default function VialsPage() {
                 if (ceo) return <tr key={vial.vialId}><td>{number}</td><td>{hospitalName(vial.hospitalId)}</td><td>{vial.centreId || "—"}</td><td>{blood}</td><td>{stockType}</td><td>{vial.currentLocation || "—"}</td><td><Badge status={vial.status} /></td></tr>;
                 return (
                   <tr key={vial.vialId}>
-                    <td>{String(vial.batchId).length > 24 ? <CompactId value={vial.batchId} kind="batch" /> : <IdTag value={vial.batchId} icon="layers" tone="slate" />}</td>
+                    <td>{String(displayBatchId(vial.batchId)).length > 24 ? <CompactId value={displayBatchId(vial.batchId)} kind="batch" /> : <IdTag value={displayBatchId(vial.batchId)} icon="layers" tone="slate" />}</td>
                     <td><span className="vial-number">{vialNumber(vial) || "—"}</span></td>
                     <td>{vial.donorManualId ? <span className="nl-donor-id"><Icon name="lock-fill" />{vial.donorManualId}</span> : "—"}</td>
                     <td><IdTag value={vial.donorUhid || vial.donorId} icon="fingerprint" /></td><td>{blood}</td>
@@ -215,7 +215,7 @@ export default function VialsPage() {
                       <td>
                         <div className="d-flex align-items-center gap-2">
                           <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setHistory(vial)}><Icon name="clock-history" className="me-1" />History</button>
-                          <RecordActions label={`vial ${vialNumber(vial)} of batch ${vial.batchId}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} />
+                          <RecordActions label={`vial ${vialNumber(vial)} of batch ${displayBatchId(vial.batchId)}`} onEdit={() => records.open("editVial", vial)} onDelete={() => records.open("deleteVial", vial)} />
                         </div>
                       </td>
                     )}

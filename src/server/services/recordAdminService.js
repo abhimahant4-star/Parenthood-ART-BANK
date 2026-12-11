@@ -12,7 +12,7 @@ const Declaration = require("../models/Declaration");
 const AuditLog = require("../models/AuditLog");
 const { RouteError } = require("./transactionService");
 const Attachment = require("../models/Attachment");
-const { addCalendarMonths, batchDayKey, isDateBatchId } = require("./batchRules");
+const { addCalendarMonths, batchDayKey, isDateBatchId, displayBatchId } = require("./batchRules");
 const { nextBatchId } = require("./batchIdService");
 
 const STATUSES_THAT_LEFT_THE_BANK = ["DISPATCHED", "UNUSED_AT_HOSPITAL", "RETURNED_BEFORE_MAPPING", "MAPPED_USED"];
@@ -21,7 +21,7 @@ const STOCK_CLASSIFICATIONS = ["KARYOTYPE_TESTED", "NORMAL_STOCK"];
 // Returns a plain-language reason the vials cannot be deleted, or null when they can.
 async function vialDeletionBlocker(vials, session) {
   const moved = vials.find(vial => STATUSES_THAT_LEFT_THE_BANK.includes(vial.status) || vial.hospitalId);
-  if (moved) return `Vial ${String(moved.vialId || "").match(/(\d+)$/)?.[1] ? Number(String(moved.vialId).match(/(\d+)$/)[1]) : ""} of batch ${moved.batchId} has been sent to a hospital, so it is part of the traceability record and cannot be deleted.`;
+  if (moved) return `Vial ${String(moved.vialId || "").match(/(\d+)$/)?.[1] ? Number(String(moved.vialId).match(/(\d+)$/)[1]) : ""} of batch ${displayBatchId(moved.batchId)} has been sent to a hospital, so it is part of the traceability record and cannot be deleted.`;
   const vialIds = vials.map(vial => vial.vialId);
   if (!vialIds.length) return null;
   // Transaction reads run one at a time.
@@ -50,7 +50,7 @@ async function deleteVial(req, vialId, session) {
   const blocker = await vialDeletionBlocker([vial], session);
   if (blocker) throw new RouteError(409, blocker, "VIAL_IN_USE");
   const siblings = await Vial.countDocuments({ batchId: vial.batchId }).session(session);
-  if (siblings <= 1) throw new RouteError(409, `This is the only vial in batch ${vial.batchId}. Delete the batch instead.`, "LAST_VIAL_IN_BATCH");
+  if (siblings <= 1) throw new RouteError(409, `This is the only vial in batch ${displayBatchId(vial.batchId)}. Delete the batch instead.`, "LAST_VIAL_IN_BATCH");
   await Vial.deleteOne({ _id: vial._id }, { session });
   await Batch.updateOne({ batchId: vial.batchId }, { $inc: { vialCount: -1 } }, { session });
   await audit(req, session, "VIAL_DELETED", "VIAL", vial.vialId, "Vial deleted by Super Admin", { batchId: vial.batchId, status: vial.status });
@@ -125,7 +125,7 @@ async function updateBatch(req, batchId, body, session) {
       const [earlier, later] = [new Date(other.collectionAt), collectionAt].sort((a, b) => a - b);
       return later < addCalendarMonths(earlier, 6);
     });
-    if (clash) throw new RouteError(409, `Collections from the same donor must be at least six months apart. Batch ${clash.batchId} was collected on ${new Date(clash.collectionAt).toISOString().slice(0, 10)}.`, "DONOR_COLLECTION_INTERVAL");
+    if (clash) throw new RouteError(409, `Collections from the same donor must be at least six months apart. Batch ${displayBatchId(clash.batchId)} was collected on ${new Date(clash.collectionAt).toISOString().slice(0, 10)}.`, "DONOR_COLLECTION_INTERVAL");
     const quarantineEnd = addCalendarMonths(collectionAt, 6);
     batch.collectionAt = collectionAt;
     batch.quarantineStart = collectionAt;
