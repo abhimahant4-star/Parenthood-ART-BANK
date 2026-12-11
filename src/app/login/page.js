@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { Icon } from "@/components/ui";
@@ -76,12 +77,13 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+            <div className="login-forgot-row"><Link className="login-link" href="/forgot-password">Forgot password?</Link></div>
             <div aria-live="polite">{error && <div className="alert alert-danger">{error}</div>}</div>
             <button className="btn btn-primary login-submit" disabled={busy}>
               {busy ? "Signing in..." : <><span>Sign in</span><Icon name="arrow-right" /></>}
             </button>
           </form>
-          <div className="login-card-footer">Authorized access only</div>
+          <div className="login-card-footer"><span>Authorized access only</span><span aria-hidden="true">·</span><Link href="/privacy-policy">Privacy Policy</Link></div>
         </div>
       </section>
     </main>

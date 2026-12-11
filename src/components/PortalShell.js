@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSession } from "./SessionProvider";
 import { Icon } from "./ui";
+import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 import { roleLabel } from "@/lib/format";
 
 const ADMIN_NAV = [
@@ -36,6 +37,7 @@ export function PortalShell({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const [logoutError, setLogoutError] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
   const page = pathname.split("/")[1] || "dashboard";
   const nav = user ? navItems(user.role) : [];
   const allowed = nav.some(([item]) => item === page);
@@ -66,6 +68,9 @@ export function PortalShell({ children }) {
             </Link>
             <div className="workspace-account">
               <div className="account-copy"><strong>{user.name}</strong><span>{roleLabel(user.role)}</span></div>
+              <button className="btn btn-sm btn-outline-light" type="button" onClick={() => setChangingPassword(true)} title="Change password" aria-label="Change password">
+                <Icon name="key" className="me-sm-1" /><span className="logout-label">Password</span>
+              </button>
               <button className="btn btn-sm btn-outline-light" type="button" onClick={logout}>
                 <Icon name="box-arrow-right" className="me-sm-1" /><span className="logout-label">Logout</span>
               </button>
@@ -85,6 +90,7 @@ export function PortalShell({ children }) {
           {logoutError && <div className="alert alert-danger" role="alert">{logoutError}</div>}
           {children}
         </div>
+        {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
       </main>
     </div>
   );

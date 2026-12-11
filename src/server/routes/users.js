@@ -9,6 +9,16 @@ const { requireAuth, allowRoles } = require("../middleware/auth");
 const { scopeId, scopeNameKey, hasHospitalScopeNameCollision } = require("../utils/scopeIds");
 const { withTransaction } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
+const { normalizeEmail } = require("../services/passwordResetService");
+
+const INVALID_EMAIL = { success: false, message: "Enter a valid email address, or leave it empty", errorCode: "INVALID_EMAIL" };
+const EMAIL_IN_USE = { success: false, message: "Another account already uses this email address. Each account needs its own email for password resets.", errorCode: "EMAIL_IN_USE" };
+async function emailTaken(email, session, excludeUserId) {
+  if (!email) return false;
+  const filter = { email };
+  if (excludeUserId) filter._id = { $ne: excludeUserId };
+  return Boolean(await User.exists(filter).session(session));
+}
 
 async function lockNamedScopeRegistry(session) {
   const locked = await User.findOneAndUpdate(
@@ -84,6 +94,8 @@ router.post("/hospital-registration", requireAuth, allowRoles("SUPER_ADMIN"), as
   const username = typeof req.body.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
   const linkedCeoId = typeof req.body.linkedCeoId === "string" ? req.body.linkedCeoId.trim() : "";
+  const email = normalizeEmail(req.body.email);
+  if (email === null) return res.status(400).json(INVALID_EMAIL);
   if (hospitalName.length < 2 || hospitalName.length > 160 || !username || !password) {
     return res.status(400).json({ success: false, message: "A hospital/centre name, username and password are required", errorCode: "HOSPITAL_REGISTRATION_REQUIRED" });
   }
@@ -117,11 +129,16 @@ router.post("/hospital-registration", requireAuth, allowRoles("SUPER_ADMIN"), as
         conflict.code = "INVALID_CEO_LINK";
         throw conflict;
       }
+      if (await emailTaken(email, session)) {
+        const conflict = new Error("Email in use");
+        conflict.code = "EMAIL_IN_USE";
+        throw conflict;
+      }
       const hospitalId = username;
       const centreId = `CENTRE-${username}`;
 
       const [created] = await User.create([{
-        username, passwordHash, name: hospitalName, role: "HOSPITAL_USER",
+        username, passwordHash, name: hospitalName, role: "HOSPITAL_USER", email: email || undefined,
         hospitalId, hospitalName, centreId, centreName: hospitalName,
         linkedCeoId: linkedCeoId || null,
         active: true, activeSessionId: null, sessionVersion: 1
@@ -138,6 +155,7 @@ router.post("/hospital-registration", requireAuth, allowRoles("SUPER_ADMIN"), as
     delete safeUser.scopeRegistryVersion;
     return res.status(201).json({ success: true, message: "Hospital account registered", data: safeUser });
   } catch (error) {
+    if (error?.code === "EMAIL_IN_USE") return res.status(409).json(EMAIL_IN_USE);
     if (error?.code === "HOSPITAL_REGISTRATION_EXISTS") {
       return res.status(409).json({ success: false, message: error.message, errorCode: error.code });
     }
@@ -189,6 +207,8 @@ router.post(
       if (active !== undefined && typeof active !== "boolean") {
         return res.status(400).json({ success: false, message: "active must be a boolean", errorCode: "INVALID_ACTIVE_STATUS" });
       }
+      const email = normalizeEmail(req.body.email);
+      if (email === null) return res.status(400).json(INVALID_EMAIL);
 
       let assignedHospitalId = hospitalId, assignedCentreId = centreId;
       if (role === "HOSPITAL_USER" && Boolean(hospitalName) !== Boolean(centreName)) {
@@ -228,11 +248,17 @@ router.post(
           conflict.code = "USERNAME_EXISTS";
           throw conflict;
         }
+        if (await emailTaken(email, session)) {
+          const conflict = new Error("Email in use");
+          conflict.code = "EMAIL_IN_USE";
+          throw conflict;
+        }
         const [created] = await User.create([{
           _id: userId,
           username: username.trim(),
           passwordHash,
           name,
+          email: email || undefined,
           role,
           hospitalId: assignedHospitalId || null,
           hospitalName: hospitalName || null,
@@ -271,6 +297,7 @@ router.post(
     } catch (error) {
       console.error(error);
 
+      if (error?.code === "EMAIL_IN_USE") return res.status(409).json(EMAIL_IN_USE);
       if (error?.code === "USERNAME_EXISTS" || error?.code === 11000) {
         return res.status(409).json({ success: false, message: "Username already exists", errorCode: "USERNAME_EXISTS" });
       }
@@ -320,6 +347,9 @@ router.put(
       if (linkedCeoId !== undefined && linkedCeoId !== null && (typeof linkedCeoId !== "string" || (linkedCeoId.trim() && !mongoose.Types.ObjectId.isValid(linkedCeoId.trim())))) {
         return res.status(400).json({ success: false, message: "Choose a valid active CEO account or leave the hospital unlinked", errorCode: "INVALID_CEO_LINK" });
       }
+      // email: an address to set, "" or null to remove it, or undefined to leave it unchanged.
+      const email = req.body.email === undefined ? undefined : normalizeEmail(req.body.email);
+      if (email === null) return res.status(400).json(INVALID_EMAIL);
       const requestedCeoId = linkedCeoId === undefined ? undefined : (typeof linkedCeoId === "string" ? linkedCeoId.trim() : "");
       const assignedHospitalId = hospitalName ? scopeId("HOSP", hospitalName) : hospitalId;
       const assignedCentreId = centreName ? scopeId("CENTRE", centreName) : centreId;
@@ -359,6 +389,10 @@ router.put(
         const ceoLinkChanged = requestedCeoId !== undefined && (requestedCeoId || null) !== (user.linkedCeoId || null);
         if (ceoLinkChanged) user.linkedCeoId = requestedCeoId || null;
 
+        if (email !== undefined && email !== (user.email || "")) {
+          if (await emailTaken(email, session, user._id)) return { error: { status: 409, message: EMAIL_IN_USE.message, errorCode: EMAIL_IN_USE.errorCode } };
+          user.email = email || undefined;
+        }
         if (name !== undefined) user.name = name;
         if (role !== undefined) user.role = role;
         if (assignedHospitalId !== undefined) user.hospitalId = assignedHospitalId || null;
@@ -455,6 +489,10 @@ router.put(
         user.passwordHash = passwordHash;
         user.failedLoginAttempts = 0;
         user.lockedUntil = undefined;
+        // A password set by a Super Admin cancels any emailed reset link.
+        user.passwordResetTokenHash = undefined;
+        user.passwordResetExpiresAt = undefined;
+        user.passwordResetRequestedAt = undefined;
         user.activeSessionId = null;
         user.sessionVersion = (user.sessionVersion || 1) + 1;
         await user.save({ session });

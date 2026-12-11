@@ -13,7 +13,7 @@ function scopeIdPreview(prefix, name) {
 }
 
 function HospitalRegistrationModal({ ceos, onClose, onDone }) {
-  const [form, setForm] = useState({ hospitalName: "", username: "", password: "", ceo: "" });
+  const [form, setForm] = useState({ hospitalName: "", username: "", password: "", email: "", ceo: "" });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
@@ -25,7 +25,7 @@ function HospitalRegistrationModal({ ceos, onClose, onDone }) {
     if (!form.ceo) return setError("Choose whether this hospital should be connected to a CEO account.");
     setSaving(true);
     try {
-      const saved = await apiRequest("/users/hospital-registration", { method: "POST", body: { hospitalName: form.hospitalName.trim(), username: form.username.trim(), password: form.password, linkedCeoId: form.ceo === "NONE" ? null : form.ceo } });
+      const saved = await apiRequest("/users/hospital-registration", { method: "POST", body: { hospitalName: form.hospitalName.trim(), username: form.username.trim(), password: form.password, email: form.email.trim(), linkedCeoId: form.ceo === "NONE" ? null : form.ceo } });
       const ceo = ceos.find(item => item._id === form.ceo);
       setResult({ ...saved.data, ceoLabel: ceo ? `${ceo.name || ceo.username} (${ceo.username})` : "Not linked" });
     } catch (saveError) { setError(saveError.message); }
@@ -39,6 +39,7 @@ function HospitalRegistrationModal({ ceos, onClose, onDone }) {
         <dl className="row">
           <dt className="col-sm-4">Hospital</dt><dd className="col-sm-8">{result.hospitalName}</dd>
           <dt className="col-sm-4">Username / Login ID / Hospital ID</dt><dd className="col-sm-8"><code>{result.username}</code></dd>
+          <dt className="col-sm-4">Email</dt><dd className="col-sm-8">{result.email || "Not added"}</dd>
           <dt className="col-sm-4">Centre ID</dt><dd className="col-sm-8"><code>{result.centreId}</code></dd>
           <dt className="col-sm-4">CEO connection</dt><dd className="col-sm-8">{result.ceoLabel}</dd>
         </dl>
@@ -58,6 +59,7 @@ function HospitalRegistrationModal({ ceos, onClose, onDone }) {
         <Field {...fieldProps} label="Hospital name" name="hospitalName" maxLength={160} required />
         <Field {...fieldProps} label="Username / Hospital ID (Login ID)" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}" title="Use 3-64 letters, numbers, dots, underscores or hyphens; start with a letter or number." required />
         <Field {...fieldProps} label="Password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128} hint="At least 10 characters, with a letter and a number, not containing the username." />
+        <Field {...fieldProps} label="Email (optional)" name="email" type="email" autoComplete="off" maxLength={254} hint="Used only to send a password-reset link when the hospital forgets its password." />
         <Field {...fieldProps} label="Connect to a CEO account?" name="ceo" required hint="When connected, only the selected CEO can view this hospital's name, stock, orders and dispatch status. Patient, couple and declaration details remain private." choices={[{ value: "", label: "Choose whether to connect" }, { value: "NONE", label: "Do not connect to a CEO" }, ...ceos.map(ceo => ({ value: ceo._id, label: `${ceo.name || ceo.username} (${ceo.username})` }))]} />
       </form>
       <p className="small text-secondary mt-3">The username is also the hospital&apos;s Login ID and Hospital ID. Centre ID is generated from the username (CENTRE-&lt;username&gt;). Duplicate usernames and hospital names are rejected.</p>
@@ -69,7 +71,7 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
   const editing = Boolean(existing);
   const legacyScope = editing && (!existing.hospitalName || !existing.centreName);
   const [form, setForm] = useState({
-    name: existing?.name || "", username: existing?.username || "", password: "", role: existing?.role || "",
+    name: existing?.name || "", username: existing?.username || "", email: existing?.email || "", password: "", role: existing?.role || "",
     hospitalName: existing?.hospitalName || "", centreName: existing?.centreName || "", chainId: existing?.chainId || "",
     linkedCeoId: existing?.linkedCeoId || ""
   });
@@ -94,7 +96,7 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
     const scopeUnchanged = editing && form.hospitalName.trim() === (existing.hospitalName || "") && form.centreName.trim() === (existing.centreName || "");
     const sendScope = hospitalUser && !scopeUnchanged;
     const body = {
-      name: form.name.trim(), role: form.role,
+      name: form.name.trim(), role: form.role, email: form.email.trim(),
       hospitalId: sendScope && keepingLegacyScope ? hospitalIdPreview : undefined,
       centreId: sendScope && keepingLegacyScope ? centreIdPreview : undefined,
       hospitalName: sendScope && !keepingLegacyScope ? form.hospitalName.trim() : undefined,
@@ -113,7 +115,7 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
   const fieldProps = { form, setForm };
   const scopeRequired = hospitalUser && !keepingLegacyScope;
   return (
-    <Modal title={editing ? "Edit hospital user scope" : "Create user"} onClose={onClose} footer={<>
+    <Modal title={editing ? (hospitalUser ? "Edit hospital user" : "Edit user") : "Create user"} onClose={onClose} footer={<>
       <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
       <button className="btn btn-primary" form="userForm" disabled={saving}>{saving ? "Saving…" : editing ? "Save changes" : "Create account"}</button>
     </>}>
@@ -121,8 +123,10 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
       <form id="userForm" className="row g-3" onSubmit={submit}>
         <Field {...fieldProps} label="Full name" name="name" required />
         <Field {...fieldProps} label="Username" name="username" required disabled={editing} />
+        <Field {...fieldProps} label="Email (optional)" name="email" type="email" autoComplete="off" maxLength={254} hint="Used only to send a password-reset link. Each account needs its own email." />
         {!editing && <Field {...fieldProps} label="Temporary password" name="password" type="password" required autoComplete="new-password" minLength={10} maxLength={128} hint="At least 10 characters, with a letter and a number, not containing the username." />}
-        <Field {...fieldProps} label="Role" name="role" required disabled={editing} choices={[{ value: "", label: "Select role" }, ...roles]} />
+        <Field {...fieldProps} label="Role" name="role" required disabled={editing} choices={[{ value: "", label: "Select role" }, ...roles.map(value => ({ value, label: roleLabel(value) }))]} />
+        {hospitalUser && <>
         <div className="col-md-6">
           <label className="form-label" htmlFor="userHospital">Full hospital name</label>
           <input className="form-control" id="userHospital" list="knownHospitals" autoComplete="off" required={scopeRequired} value={form.hospitalName} onChange={event => setForm(current => ({ ...current, hospitalName: event.target.value }))} />
@@ -137,15 +141,16 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
           <label className="form-label mt-2" htmlFor="userCentreId">Assigned Centre ID</label>
           <input className="form-control" id="userCentreId" readOnly value={centreIdPreview} />
         </div>
+        </>}
         {editing && hospitalUser ? (
           <Field {...fieldProps} label="Linked CEO" name="linkedCeoId" hint="The linked CEO can see this hospital's name, stock, orders and dispatch status. Patient, couple and declaration details stay private." choices={[
             { value: "", label: "Not linked to a CEO" },
             ...ceos.map(ceo => ({ value: ceo._id, label: `${ceo.name || ceo.username} (${ceo.username})` })),
             ...(form.linkedCeoId && !ceos.some(ceo => ceo._id === form.linkedCeoId) ? [{ value: form.linkedCeoId, label: "Inactive or removed CEO account" }] : [])
           ]} />
-        ) : <Field {...fieldProps} label="Chain ID (Chain CEO only)" name="chainId" />}
+        ) : form.role === "CHAIN_CEO" ? <Field {...fieldProps} label="Chain ID" name="chainId" /> : null}
       </form>
-      <p className="small text-secondary mt-3">Enter the full hospital and centre names. IDs are assigned automatically and shared by users with matching names. Legacy scopes remain unchanged until their names are recorded. Changing scope revokes this user&apos;s current session.</p>
+      {hospitalUser && <p className="small text-secondary mt-3">Enter the full hospital and centre names. IDs are assigned automatically and shared by users with matching names. Legacy scopes remain unchanged until their names are recorded. Changing scope revokes this user&apos;s current session.</p>}
     </Modal>
   );
 }
@@ -190,11 +195,12 @@ export default function UsersPage() {
       </div>} />
       <Alert message={message || list.error || (ceos.error ? `Could not load CEO accounts: ${ceos.error}` : "")} />
       <div className="section-card">
-        <DataTable headers={["Name", "Username", "Role", "Data scope", "Status", "Action"]} empty={list.loading ? "Loading users…" : "No records yet"}>
+        <DataTable headers={["Name", "Username", "Email", "Role", "Data scope", "Status", "Action"]} empty={list.loading ? "Loading users…" : "No records yet"}>
           {list.records.map(account => (
             <tr key={account._id}>
               <td className="fw-semibold">{account.name || ""}</td>
               <td><IdTag value={account.username} icon="person" tone="slate" /></td>
+              <td>{account.email ? <span className="text-break">{account.email}</span> : <span className="text-secondary">Not added</span>}</td>
               <td><span className="nl-pill nl-pill-role">{roleLabel(account.role)}</span></td>
               <td>
                 {account.hospitalId ? <span className="nl-mono">{account.hospitalId} / {account.centreId || "Unassigned"}</span> : <span className="text-secondary">{account.chainId || "Global"}</span>}
@@ -206,7 +212,7 @@ export default function UsersPage() {
               </td>
               <td>
                 <div className="d-flex flex-wrap gap-2">
-                {account.role === "HOSPITAL_USER" && <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "user", existing: account })}>Edit scope / CEO</button>}
+                <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "user", existing: account })}>Edit</button>
                 {account.lockedUntil && new Date(account.lockedUntil) > new Date() && <button className="btn btn-sm btn-outline-danger" type="button" onClick={() => unlock(account)}>Unlock</button>}
                 <button className="btn btn-sm btn-outline-secondary" type="button" onClick={() => setActive(account, !account.active)}>{account.active ? "Deactivate" : "Activate"}</button>
                 </div>

@@ -193,6 +193,12 @@ async function processRequest(req, res) {
   const message = { success: false, message: "Too many requests, please try again later", errorCode: "RATE_LIMITED" };
   if (isRateLimited(`all:${req.ip}`, 300, res)) return res.status(429).json(message);
   const loginRequest = req.method === "POST" && req.path === "/api/auth/login";
+  if (req.method === "POST" && req.path === "/api/auth/forgot-password" && isRateLimited(`forgot:${req.ip}`, 5, res)) {
+    return res.status(429).json({ ...message, message: "Too many requests from this network. Please try again in 15 minutes." });
+  }
+  if (req.method === "POST" && req.path === "/api/auth/reset-password" && isRateLimited(`reset:${req.ip}`, 20, res)) {
+    return res.status(429).json(message);
+  }
   if (loginRequest && loginFailuresExceeded(req.ip)) {
     return res.status(429).json({ ...message, message: "Too many failed sign-in attempts from this network. Please try again in 15 minutes." });
   }

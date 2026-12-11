@@ -489,6 +489,13 @@ test("batches on the same day are numbered, work in URLs, and are renamed when t
   assert.ok(first === dayKey || first.startsWith(`${dayKey}-`), first);
   assert.equal(second, `${dayKey}-${numberOf(first) + 1}`);
 
+  // People see the same ID for every batch of the day; the -2 ending never appears in exports.
+  const csvResponse = await fetch(`${baseUrl}/api/reports/quarantine.csv`, { headers: { authorization: `Bearer ${superAdminToken}` } });
+  assert.equal(csvResponse.status, 200);
+  const csv = await csvResponse.text();
+  assert.ok(csv.includes(`"${dayKey}"`), "quarantine export shows the day's batch ID");
+  assert.equal(csv.includes(`"${second}"`), false, "quarantine export hides the internal same-day number");
+
   // The slashes in the ID survive the URL when encoded.
   const corrected = isoDay(2);
   const correctedKey = batchDayKey(new Date(`${corrected}T00:00:00.000Z`));
@@ -497,7 +504,7 @@ test("batches on the same day are numbered, work in URLs, and are renamed when t
   const renamed = edit.body.data.batchId;
   tracked.batches.push(renamed);
   assert.ok(renamed === correctedKey || renamed.startsWith(`${correctedKey}-`), renamed);
-  assert.match(edit.body.message, /new batch ID/);
+  assert.ok(edit.body.message.endsWith(`the new batch ID is ${correctedKey}.`), edit.body.message);
   assert.equal(await Batch.countDocuments({ batchId: second }), 0);
   assert.equal(await Vial.countDocuments({ batchId: second }), 0);
   const vials = await Vial.find({ batchId: renamed }).sort({ vialId: 1 }).lean();
@@ -2171,4 +2178,129 @@ test("wrong passwords lock only that account; other accounts on the same network
   const signedIn = await request("/api/auth/login", "", "POST", { username: other.username, password: `test-password-${runId}` });
   assert.equal(signedIn.status, 200);
   assert.ok(signedIn.body.data?.token || signedIn.body.token || signedIn.body.success);
+});
+
+test("forgot password: emails a one-time link to the account's own address and never reveals which addresses exist", async () => {
+  const mail = require("../services/mailService");
+  const { hashToken } = require("../services/passwordResetService");
+  const original = { configured: mail.isMailConfigured, send: mail.sendMail };
+  const sent = [];
+  mail.isMailConfigured = () => true;
+  mail.sendMail = async message => { sent.push(message); };
+  const waitForMail = async count => {
+    for (let i = 0; i < 40 && sent.length < count; i += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  };
+  try {
+    const email = ` Reset.${runId}@Example.COM `;
+    const username = `phase1a-reset-${runId}`;
+    const created = await request("/api/users", superAdminToken, "POST", { username, password: "Old-pass-12345", name: "Reset Tester", role: "ART_BANK_STAFF", email });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const userId = created.body.data._id;
+    tracked.users.push(userId);
+    assert.equal(created.body.data.email, email.trim().toLowerCase());
+
+    const duplicate = await request("/api/users", superAdminToken, "POST", { username: `${username}-2`, password: "Old-pass-12345", name: "Dup", role: "ART_BANK_STAFF", email: email.toUpperCase() });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.errorCode, "EMAIL_IN_USE");
+    const badEmail = await request(`/api/users/${userId}`, superAdminToken, "PUT", { email: "not-an-email" });
+    assert.equal(badEmail.status, 400);
+    const changed = await request(`/api/users/${userId}`, superAdminToken, "PUT", { email: `Changed.${runId}@example.com` });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal(changed.body.data.email, `changed.${runId}@example.com`);
+    const cleared = await request(`/api/users/${userId}`, superAdminToken, "PUT", { email: "" });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.data.email, undefined);
+    assert.equal((await request(`/api/users/${userId}`, superAdminToken, "PUT", { email })).status, 200);
+
+    // Unknown address: same answer, no email.
+    const unknown = await request("/api/auth/forgot-password", "", "POST", { email: `nobody-${runId}@example.com` });
+    const known = await request("/api/auth/forgot-password", "", "POST", { email: email.toUpperCase() });
+    assert.equal(unknown.status, 200);
+    assert.equal(known.status, 200);
+    assert.equal(unknown.body.message, known.body.message);
+    await waitForMail(1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, email.trim().toLowerCase());
+    const token = /reset-password#token=([A-Za-z0-9_-]+)/.exec(sent[0].text)?.[1];
+    assert.ok(token, "email contains the reset link");
+    const stored = await User.findById(userId).select("+passwordResetTokenHash +passwordResetExpiresAt sessionVersion").lean();
+    assert.equal(stored.passwordResetTokenHash, hashToken(token), "only the hash is stored");
+    assert.ok(stored.passwordResetExpiresAt > new Date());
+
+    // Asking again within a minute sends nothing more.
+    await request("/api/auth/forgot-password", "", "POST", { email });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(sent.length, 1);
+
+    // The reset fields never leave the server.
+    const listed = await request("/api/users?limit=500", superAdminToken);
+    const row = listed.body.data.find(item => item._id === userId);
+    assert.ok(row);
+    assert.equal(JSON.stringify(row).includes("passwordReset"), false);
+
+    const weak = await request("/api/auth/reset-password", "", "POST", { token, password: "short1" });
+    assert.equal(weak.status, 400);
+    assert.equal(weak.body.errorCode, "WEAK_PASSWORD");
+    const wrong = await request("/api/auth/reset-password", "", "POST", { token: `${token.slice(0, -2)}xx`, password: "New-pass-67890" });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.body.errorCode, "RESET_LINK_INVALID");
+
+    await User.updateOne({ _id: userId }, { $set: { failedLoginAttempts: 3, lockedUntil: new Date(Date.now() + 600000) } });
+    const done = await request("/api/auth/reset-password", "", "POST", { token, password: "New-pass-67890" });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    const afterReset = await User.findById(userId).select("+passwordResetTokenHash sessionVersion lockedUntil failedLoginAttempts").lean();
+    assert.equal(afterReset.passwordResetTokenHash, undefined);
+    assert.equal(afterReset.sessionVersion, stored.sessionVersion + 1, "other sessions are signed out");
+    assert.equal(afterReset.lockedUntil, undefined, "the login lock is cleared");
+    assert.equal(afterReset.failedLoginAttempts, 0);
+
+    const reused = await request("/api/auth/reset-password", "", "POST", { token, password: "Another-pass-111" });
+    assert.equal(reused.status, 400, "a link works only once");
+    const oldLogin = await request("/api/auth/login", "", "POST", { username, password: "Old-pass-12345" });
+    assert.equal(oldLogin.status, 401);
+    await User.updateOne({ _id: userId }, { $set: { failedLoginAttempts: 0 } });
+    const newLogin = await request("/api/auth/login", "", "POST", { username, password: "New-pass-67890" });
+    assert.equal(newLogin.status, 200, JSON.stringify(newLogin.body));
+
+    // An expired link is refused.
+    const expiredToken = crypto.randomBytes(32).toString("base64url");
+    await User.updateOne({ _id: userId }, { $set: { passwordResetTokenHash: hashToken(expiredToken), passwordResetExpiresAt: new Date(Date.now() - 1000) } });
+    const expired = await request("/api/auth/reset-password", "", "POST", { token: expiredToken, password: "Expired-pass-222" });
+    assert.equal(expired.status, 400);
+
+    // Without email settings the page says so instead of pretending to send.
+    mail.isMailConfigured = () => false;
+    const off = await request("/api/auth/forgot-password", "", "POST", { email });
+    assert.equal(off.status, 503);
+    assert.equal(off.body.errorCode, "MAIL_NOT_CONFIGURED");
+  } finally {
+    mail.isMailConfigured = original.configured;
+    mail.sendMail = original.send;
+  }
+});
+
+test("signed-in users can change their own password, only with the right current password", async () => {
+  const username = `phase1a-selfpw-${runId}`;
+  const created = await request("/api/users", superAdminToken, "POST", { username, password: "First-pass-12345", name: "Self Change", role: "ART_BANK_STAFF" });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  tracked.users.push(created.body.data._id);
+  const login = await request("/api/auth/login", "", "POST", { username, password: "First-pass-12345" });
+  assert.equal(login.status, 200, JSON.stringify(login.body));
+  const token = login.body.data.token;
+
+  const wrong = await request("/api/auth/change-password", token, "POST", { currentPassword: "Not-the-pass-1", newPassword: "Second-pass-6789" });
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.body.errorCode, "CURRENT_PASSWORD_WRONG");
+  const weak = await request("/api/auth/change-password", token, "POST", { currentPassword: "First-pass-12345", newPassword: "short1" });
+  assert.equal(weak.body.errorCode, "WEAK_PASSWORD");
+  const same = await request("/api/auth/change-password", token, "POST", { currentPassword: "First-pass-12345", newPassword: "First-pass-12345" });
+  assert.equal(same.body.errorCode, "SAME_PASSWORD");
+  const noAuth = await request("/api/auth/change-password", "", "POST", { currentPassword: "First-pass-12345", newPassword: "Second-pass-6789" });
+  assert.equal(noAuth.status, 401);
+
+  const changed = await request("/api/auth/change-password", token, "POST", { currentPassword: "First-pass-12345", newPassword: "Second-pass-6789" });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal((await request("/api/batches", token)).status === 401, false, "the current session keeps working");
+  assert.equal((await request("/api/auth/login", "", "POST", { username, password: "First-pass-12345" })).status, 401);
+  assert.equal((await request("/api/auth/login", "", "POST", { username, password: "Second-pass-6789" })).status, 200);
 });

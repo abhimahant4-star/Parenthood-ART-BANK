@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "seed:superadmin": "node scripts/seed-superadmin.js",
+    "mail:check": "node scripts/check-mail.js",
     "preflight:production": "node scripts/validate-production-config.js",
     "test": "node --test --test-concurrency=1 \"src/server/test/*.test.js\""
   },
@@ -22,6 +23,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.7.1",
     "next": "16.4.6",
+    "nodemailer": "^7.0.13",
     "pdfkit": "^0.20.2",
     "qs": "6.16.1",
     "react": "19.3.1",

@@ -9,6 +9,9 @@ const { publicErrorMessage } = require("../services/errorResponseService");
 const { withTransaction } = require("../services/transactionService");
 const { recordOperationalEvent } = require("../services/operationalAuditService");
 const { requireAuth } = require("../middleware/auth");
+const { passwordProblem } = require("../services/passwordPolicy");
+const mail = require("../services/mailService");
+const { normalizeEmail, requestPasswordReset, resetPassword } = require("../services/passwordResetService");
 
 const MAX_FAILED_LOGINS = 3;
 const LOCK_MINUTES = 15;
@@ -39,6 +42,57 @@ router.post("/logout", requireAuth, async (req, res) => {
   } catch (error) {
     console.error(error);
     return res.status(500).json({ success: false, message: publicErrorMessage(error, "Logout failed"), errorCode: "LOGOUT_ERROR" });
+  }
+});
+
+// Forgot password: email a one-time reset link. The reply is the same whether or not an
+// account uses the address, so this form cannot be used to discover accounts.
+router.post("/forgot-password", async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return res.status(400).json({ success: false, message: "Enter a valid email address", errorCode: "INVALID_EMAIL" });
+  if (!mail.isMailConfigured()) {
+    return res.status(503).json({ success: false, message: "Password reset by email is not available yet. Please ask a Super Admin to reset your password.", errorCode: "MAIL_NOT_CONFIGURED" });
+  }
+  // Sent in the background so the reply takes the same time whether or not the address is known.
+  requestPasswordReset(email, req.ip).catch(error => console.error("Password reset email failed", { code: error?.code || error?.name, response: error?.responseCode }));
+  return res.json({ success: true, message: "If an account uses this email address, a link to reset the password has been sent to it. The link works for 30 minutes. Check your spam folder too." });
+});
+
+router.post("/reset-password", async (req, res) => {
+  try {
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const result = await resetPassword(req.body?.token, password, req.ip);
+    if (!result.ok) return res.status(result.status).json({ success: false, message: result.message, errorCode: result.errorCode });
+    return res.json({ success: true, message: "Your password has been changed. Sign in with the new password.", data: { username: result.username } });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ success: false, message: "The password could not be changed. Please try again.", errorCode: "RESET_PASSWORD_ERROR" });
+  }
+});
+
+// Signed-in users change their own password (for example after a Super Admin reset it).
+router.post("/change-password", requireAuth, async (req, res) => {
+  try {
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+    const user = await User.findById(req.user.id);
+    if (!user || !user.active) return res.status(401).json({ success: false, message: "Account inactive or not found", errorCode: "ACCOUNT_INACTIVE" });
+    if (!currentPassword || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      return res.status(400).json({ success: false, message: "Your current password is not correct", errorCode: "CURRENT_PASSWORD_WRONG" });
+    }
+    const weak = passwordProblem(newPassword, user.username);
+    if (weak) return res.status(400).json({ success: false, message: weak, errorCode: "WEAK_PASSWORD" });
+    if (await bcrypt.compare(newPassword, user.passwordHash)) {
+      return res.status(400).json({ success: false, message: "Choose a password different from the current one", errorCode: "SAME_PASSWORD" });
+    }
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+    user.passwordResetRequestedAt = undefined;
+    await user.save();
+    await recordOperationalEvent({ actorId: String(user._id), role: user.role, event: "USER_PASSWORD_CHANGED", entityId: String(user._id), ip: req.ip });
+    return res.json({ success: true, message: "Your password has been changed" });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ success: false, message: "The password could not be changed. Please try again.", errorCode: "CHANGE_PASSWORD_ERROR" });
   }
 });
 

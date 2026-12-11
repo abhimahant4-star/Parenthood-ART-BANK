@@ -1269,3 +1269,40 @@ body{background:#f8fafc}
   .app-shell .section-card>.card-body.row{margin-left:0;margin-right:0}
   .app-shell .detail-value{overflow-wrap:anywhere}
 }
+
+/* Forgot password link and sign-in footer links */
+.login-forgot-row{display:flex;justify-content:flex-end;margin:-8px 0 14px}
+.login-link{color:#b23a6b;font-size:12px;font-weight:650;text-decoration:none}
+.login-link:hover,.login-link:focus-visible{text-decoration:underline}
+.login-card-footer{justify-content:center;flex-wrap:wrap;gap:6px}
+.login-card-footer a{color:#6f7f88;text-decoration:none}
+.login-card-footer a:hover,.login-card-footer a:focus-visible{color:#082f4b;text-decoration:underline}
+
+/* Privacy policy */
+.legal-page{min-height:100vh;background:#f4f6f8;color:#1f2f3c;padding:0 16px 40px}
+.legal-header{max-width:880px;margin:0 auto;padding:18px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.legal-brand{display:flex;align-items:center;gap:10px;color:#082f4b;text-decoration:none;font-weight:700}
+.legal-brand img{height:42px;width:auto}
+.legal-brand b{color:#b23a6b}
+.legal-card{max-width:880px;margin:0 auto;background:#fff;border:1px solid #e3e8ec;border-radius:16px;padding:clamp(22px,5vw,48px);box-shadow:0 10px 30px rgba(8,47,75,.06);line-height:1.7;font-size:15px}
+.legal-card h1{margin:0;color:#082f4b;font-size:clamp(28px,5vw,38px);font-weight:800}
+.legal-card h2{margin:34px 0 10px;color:#082f4b;font-size:20px;font-weight:750;scroll-margin-top:16px}
+.legal-card h3{margin:18px 0 6px;color:#31556c;font-size:15px;font-weight:700}
+.legal-card ul{padding-left:20px}
+.legal-card li{margin-bottom:5px}
+.legal-kicker{margin:0 0 4px;color:#b23a6b;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.legal-updated{color:#6b7a84;font-size:13px}
+.legal-toc{margin:22px 0 6px;padding:14px 18px;background:#f6f8fa;border-radius:10px;font-size:14px}
+.legal-toc ol{margin:0;padding-left:20px;columns:2;column-gap:28px}
+.legal-toc a{color:#31556c}
+.legal-blank{background:#fff3c4;color:#6b4e00;padding:1px 5px;border-radius:4px}
+.legal-contact{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}
+.legal-contact dt{color:#6b7a84;font-weight:600}
+.legal-contact dd{margin:0;overflow-wrap:anywhere}
+.legal-footer{max-width:880px;margin:18px auto 0;color:#7a8790;font-size:13px;text-align:center}
+.legal-footer a{color:inherit}
+@media(max-width:600px){.legal-toc ol{columns:1}.legal-contact{grid-template-columns:1fr}.legal-contact dd{margin-bottom:8px}}
+
+/* Bootstrap's .btn (loaded after this file) resets display; keep text and icon spaced apart. */
+.btn.login-submit{display:flex;width:100%;align-items:center;justify-content:center;gap:10px;text-decoration:none}
+.btn.login-submit>i{line-height:1}

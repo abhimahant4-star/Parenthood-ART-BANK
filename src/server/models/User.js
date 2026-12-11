@@ -8,6 +8,9 @@ const schema=new mongoose.Schema({
 
   name:String,
 
+  // Optional. Used only to send this account a password-reset link. One account per address.
+  email:{type:String,trim:true,lowercase:true},
+
   role:{
     type:String,
     enum:[
@@ -51,7 +54,12 @@ const schema=new mongoose.Schema({
 
   // Login lockout: 3 wrong passwords in a row lock the account for a while.
   failedLoginAttempts:{type:Number,default:0},
-  lockedUntil:Date
+  lockedUntil:Date,
+
+  // Forgot password: only a SHA-256 hash of the emailed link's secret is stored; never sent to the browser.
+  passwordResetTokenHash:{type:String,select:false},
+  passwordResetExpiresAt:{type:Date,select:false},
+  passwordResetRequestedAt:{type:Date,select:false}
 
 },{timestamps:true});
 

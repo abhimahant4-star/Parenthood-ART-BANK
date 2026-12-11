@@ -11,7 +11,8 @@ const EVENTS = new Map([
   ["ATTACHMENT_DOWNLOADED", "Attachment"], ["USER_CREATED", "User"], ["HOSPITAL_REGISTERED", "User"], ["USER_UPDATED", "User"],
   ["USER_PASSWORD_CHANGED", "User"], ["USER_FORCE_LOGOUT", "User"], ["SIGNER_CREATED", "AuthorizedSigner"],
   ["SIGNER_UPDATED", "AuthorizedSigner"], ["SIGNER_STATUS_CHANGED", "AuthorizedSigner"], ["REPORT_EXPORT", "Report"],
-  ["LOGIN_SUCCESS", "AUTH"], ["LOGOUT_SUCCESS", "AUTH"], ["LOGIN_BLOCKED_ACTIVE_SESSION", "AUTH"], ["SESSION_REPLACED", "AUTH"]
+  ["LOGIN_SUCCESS", "AUTH"], ["LOGOUT_SUCCESS", "AUTH"], ["LOGIN_BLOCKED_ACTIVE_SESSION", "AUTH"], ["SESSION_REPLACED", "AUTH"],
+  ["PASSWORD_RESET_REQUESTED", "AUTH"], ["PASSWORD_RESET_COMPLETED", "AUTH"]
 ]);
 const ROLES = new Set(["SUPER_ADMIN", "ART_BANK_ADMIN", "ART_BANK_STAFF", "HOSPITAL_USER", "CHAIN_CEO"]);
 const INPUT_KEYS = new Set(["actorId", "role", "event", "entityId", "ip", "metadata", "session"]);
