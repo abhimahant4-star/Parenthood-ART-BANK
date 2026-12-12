@@ -2304,3 +2304,58 @@ test("signed-in users can change their own password, only with the right current
   assert.equal((await request("/api/auth/login", "", "POST", { username, password: "First-pass-12345" })).status, 401);
   assert.equal((await request("/api/auth/login", "", "POST", { username, password: "Second-pass-6789" })).status, 200);
 });
+
+test("Super Admin can delete only accounts that were never used", async () => {
+  const make = async (label, body) => {
+    const username = `phase1a-del-${label}-${runId}`;
+    const created = await request("/api/users", superAdminToken, "POST", { username, password: "First-pass-12345", name: `Delete ${label}`, ...body });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    tracked.users.push(created.body.data._id);
+    return { id: String(created.body.data._id), username };
+  };
+  const remove = (id, token = superAdminToken) => request(`/api/users/${id}`, token, "DELETE");
+
+  const unused = await make("unused", { role: "ART_BANK_STAFF" });
+  assert.equal((await remove(unused.id, bankToken)).status, 403, "only the Super Admin can delete");
+  assert.equal((await remove(unused.id, hospitalToken)).status, 403);
+  assert.equal((await remove("not-an-id")).status, 404);
+  assert.equal((await remove(String(superAdminId))).body.errorCode, "CANNOT_DELETE_SELF");
+
+  // A wrong password typed by someone else does not count as use.
+  assert.equal((await request("/api/auth/login", "", "POST", { username: unused.username, password: "Wrong-pass-1" })).status, 401);
+  const gone = await remove(unused.id);
+  assert.equal(gone.status, 200, JSON.stringify(gone.body));
+  assert.equal(await User.exists({ _id: unused.id }), null);
+  const audit = await AuditLog.findOne({ action: "USER_DELETED", entityId: unused.id }).lean();
+  assert.equal(audit.newValues.deletedUsername, unused.username);
+  const auditPage = await request("/api/audit?action=USER_DELETED", superAdminToken);
+  const shown = auditPage.body.data.logs.find(log => log.entityId === unused.id);
+  assert.equal(shown.summary, `user deleted: ${unused.username}`, "the audit page names the deleted account");
+  assert.equal(shown.newValues.assignedRole, "ART_BANK_STAFF");
+  assert.equal(audit.userId, String(superAdminId));
+  assert.equal((await remove(unused.id)).status, 404);
+  const reused = await make("unused", { role: "ART_BANK_STAFF" });
+
+  assert.equal((await request("/api/auth/login", "", "POST", { username: reused.username, password: "First-pass-12345" })).status, 200);
+  const used = await remove(reused.id);
+  assert.equal(used.status, 409);
+  assert.equal(used.body.errorCode, "USER_HAS_ACTIVITY");
+  // Accounts from before sign-in times were stored are protected by their audit history.
+  await User.updateOne({ _id: reused.id }, { $unset: { lastLoginAt: 1 } });
+  assert.equal((await remove(reused.id)).body.errorCode, "USER_HAS_ACTIVITY");
+  assert.ok(await User.exists({ _id: reused.id }));
+
+  const ceo = await make("ceo", { role: "CHAIN_CEO", chainId: `CHAIN-${runId}` });
+  const scope = { hospitalId: `DEL-HOSPITAL-${runId}`, centreId: `DEL-CENTRE-${runId}` };
+  const hospital = await User.create({ username: `phase1a-del-hosp-${runId}`, passwordHash: "x", role: "HOSPITAL_USER", ...scope, linkedCeoId: ceo.id });
+  tracked.users.push(hospital._id);
+  assert.equal((await remove(ceo.id)).body.errorCode, "CEO_HAS_HOSPITALS");
+
+  await createVial({ status: "UNUSED_AT_HOSPITAL", hospital: scope.hospitalId, centre: scope.centreId });
+  assert.equal((await remove(String(hospital._id))).body.errorCode, "HOSPITAL_HAS_RECORDS");
+  // With a second login for the same centre, the extra unused login can go.
+  const second = await User.create({ username: `phase1a-del-hosp2-${runId}`, passwordHash: "x", role: "HOSPITAL_USER", ...scope });
+  tracked.users.push(second._id);
+  assert.equal((await remove(String(hospital._id))).status, 200);
+  assert.equal((await remove(ceo.id)).status, 200, "a CEO with no linked hospitals can be deleted");
+});

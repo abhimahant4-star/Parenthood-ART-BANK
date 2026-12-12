@@ -7,7 +7,8 @@ const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
 const { requireAuth, allowRoles } = require("../middleware/auth");
 const { scopeId, scopeNameKey, hasHospitalScopeNameCollision } = require("../utils/scopeIds");
-const { withTransaction } = require("../services/transactionService");
+const { RouteError, sendRouteError, withTransaction } = require("../services/transactionService");
+const HOSPITAL_RECORD_MODELS = ["Vial", "Order", "Couple", "Patient", "Declaration", "Signature", "Attachment"].map(name => require(`../models/${name}`));
 const { recordOperationalEvent } = require("../services/operationalAuditService");
 const { normalizeEmail } = require("../services/passwordResetService");
 
@@ -587,6 +588,51 @@ router.post("/:id/unlock", requireAuth, allowRoles("SUPER_ADMIN"), async (req, r
   } catch (error) {
     console.error(error);
     return res.status(500).json({ success: false, message: "Failed to unlock the account", errorCode: "UNLOCK_ERROR" });
+  }
+});
+
+// Audit entries that other people can cause on an account nobody has signed in to yet.
+const NOT_ACCOUNT_USE = ["LOGIN_FAILED", "ACCOUNT_LOCKED", "PASSWORD_RESET_REQUESTED", "PASSWORD_RESET_COMPLETED"];
+
+// Super Admin: delete an account that has never been used. A used account can only be deactivated,
+// so donor, order, declaration and audit records always keep the person they belong to.
+router.delete("/:id", requireAuth, allowRoles("SUPER_ADMIN"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) throw new RouteError(404, "User not found", "USER_NOT_FOUND");
+    if (id === String(req.user.id)) throw new RouteError(409, "You cannot delete your own account", "CANNOT_DELETE_SELF");
+    const deleted = await withTransaction(async session => {
+      // Same lock as hospital registration, so a hospital scope cannot be assigned while this runs.
+      await lockNamedScopeRegistry(session);
+      const user = await User.findById(id).session(session).lean();
+      if (!user) throw new RouteError(404, "User not found", "USER_NOT_FOUND");
+      if (user.lastLoginAt || await AuditLog.exists({ userId: id, action: { $nin: NOT_ACCOUNT_USE } }).session(session)) {
+        throw new RouteError(409, "This account has been used, so it cannot be deleted. Deactivate it instead.", "USER_HAS_ACTIVITY");
+      }
+      if (user.role === "CHAIN_CEO" && await User.exists({ linkedCeoId: id }).session(session)) {
+        throw new RouteError(409, "Hospitals are linked to this CEO account. Unlink them first, or deactivate the account instead.", "CEO_HAS_HOSPITALS");
+      }
+      if (user.role === "HOSPITAL_USER" && user.hospitalId) {
+        const scope = { hospitalId: user.hospitalId, centreId: user.centreId };
+        // Another login for the same centre keeps its records reachable.
+        if (!await User.exists({ ...scope, role: "HOSPITAL_USER", _id: { $ne: user._id } }).session(session)) {
+          for (const Model of HOSPITAL_RECORD_MODELS) {
+            if (await Model.exists(scope).session(session)) {
+              throw new RouteError(409, "This hospital already has stock, orders or other records, and this is its only account. Deactivate it instead.", "HOSPITAL_HAS_RECORDS");
+            }
+          }
+        }
+      }
+      await User.deleteOne({ _id: user._id }, { session });
+      await AuditLog.create([{
+        userId: String(req.user.id), role: req.user.role, action: "USER_DELETED", entity: "User", entityId: id,
+        summary: `Unused account deleted: ${user.username}`, newValues: { deletedUsername: user.username, assignedRole: user.role }, ip: req.ip
+      }], { session });
+      return user;
+    });
+    return res.json({ success: true, message: `${deleted.username} was deleted` });
+  } catch (error) {
+    return sendRouteError(res, error, { message: "Failed to delete the user", errorCode: "USER_DELETE_ERROR" });
   }
 });
 

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { Alert, Badge, DataTable, Field, IdTag, LoadMore, Modal, PageTitle, useLoader, usePagedList } from "@/components/ui";
+import { DeleteRecordModal } from "@/components/RecordActions";
+import { useSession } from "@/components/SessionProvider";
 import { apiRequest } from "@/lib/api";
 import { roleLabel } from "@/lib/format";
 
@@ -155,7 +157,21 @@ function UserModal({ existing, hospitals, ceos = [], onClose, onSaved }) {
   );
 }
 
+// A used account cannot be deleted: its records must keep their owner. Offer Deactivate instead.
+function UsedAccountModal({ account, onClose, onDeactivate }) {
+  return (
+    <Modal title="This user cannot be deleted" onClose={onClose} footer={<>
+      <button className="btn btn-light" type="button" onClick={onClose}>Close</button>
+      {account.active && <button className="btn btn-primary" type="button" onClick={onDeactivate}>Deactivate user</button>}
+    </>}>
+      <p><strong>{account.name || account.username}</strong> has already signed in, so the account must stay for the audit trail and past records.</p>
+      <p className="mb-0">{account.active ? "Deactivate it instead: the user is signed out and can no longer sign in. You can activate it again later." : "It is already deactivated, so nobody can sign in with it."}</p>
+    </Modal>
+  );
+}
+
 export default function UsersPage() {
+  const { user: signedIn } = useSession();
   const list = usePagedList("/users");
   const hospitals = useLoader(async () => (await apiRequest("/hospitals")).data || [], []);
   const ceos = useLoader(async () => (await apiRequest("/users/ceos")).data || [], []);
@@ -215,6 +231,7 @@ export default function UsersPage() {
                 <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => setModal({ type: "user", existing: account })}>Edit</button>
                 {account.lockedUntil && new Date(account.lockedUntil) > new Date() && <button className="btn btn-sm btn-outline-danger" type="button" onClick={() => unlock(account)}>Unlock</button>}
                 <button className="btn btn-sm btn-outline-secondary" type="button" onClick={() => setActive(account, !account.active)}>{account.active ? "Deactivate" : "Activate"}</button>
+                {account.username !== signedIn?.username && <button className="btn btn-sm btn-outline-danger" type="button" aria-label={`Delete user ${account.username}`} onClick={() => setModal({ type: account.lastLoginAt ? "used" : "delete", account })}>Delete</button>}
                 </div>
               </td>
             </tr>
@@ -223,6 +240,8 @@ export default function UsersPage() {
         <LoadMore list={list} label="users" />
       </div>
       {modal?.type === "hospital" && <HospitalRegistrationModal ceos={modal.ceos} onClose={() => setModal(null)} onDone={finish} />}
+      {modal?.type === "used" && <UsedAccountModal account={modal.account} onClose={() => setModal(null)} onDeactivate={() => { setModal(null); setActive(modal.account, false); }} />}
+      {modal?.type === "delete" && <DeleteRecordModal kind="user" id={modal.account.username} path={`/users/${encodeURIComponent(modal.account._id)}`} consequence="The account is removed and its username and email can be used again." onClose={() => setModal(null)} onDeleted={finish} />}
       {modal?.type === "user" && <UserModal existing={modal.existing} hospitals={hospitals.data || []} ceos={ceos.data || []} onClose={() => setModal(null)} onSaved={finish} />}
     </>
   );

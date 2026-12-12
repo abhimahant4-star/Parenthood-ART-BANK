@@ -4,7 +4,9 @@ const VALUE_TYPES = new Map([
   ["version", "number"], ["baseVersion", "number"], ["resultingVersion", "number"],
   ["hospitalId", "id"], ["centreId", "id"], ["batchId", "id"], ["orderId", "id"],
   ["coupleId", "id"], ["vialId", "id"], ["declarationId", "id"], ["attachmentId", "id"],
-  ["requestId", "id"], ["roleChanged", "role"], ["assignedRole", "role"], ["active", "boolean"]
+  ["requestId", "id"], ["roleChanged", "role"], ["assignedRole", "role"], ["active", "boolean"],
+  // The account no longer exists, so its username is the only way to tell who was deleted.
+  ["deletedUsername", "username"]
 ]);
 
 function projectAuditValues(values) {
@@ -19,6 +21,10 @@ function projectAuditValues(values) {
     }
     if (type === "boolean") {
       if (typeof value === "boolean") result[key] = value;
+      continue;
+    }
+    if (type === "username") {
+      if (typeof value === "string" && /^[^\u0000-\u001f]{1,160}$/.test(value)) result[key] = value;
       continue;
     }
     if (typeof value !== "string" || !value || value.length > 160 || !/^[A-Za-z0-9_.:-]+$/.test(value)) continue;
@@ -47,6 +53,7 @@ function projectAuditLog(record) {
   };
   const newValues = projectAuditValues(record?.newValues);
   if (newValues) result.newValues = newValues;
+  if (action === "USER_DELETED" && newValues?.deletedUsername) result.summary = `user deleted: ${newValues.deletedUsername}`;
   return result;
 }
 
